@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored analyst engine (scripts/sync-engine.sh): linted in its own repo.
+    "lib/engine/**",
   ]),
 ]);
 

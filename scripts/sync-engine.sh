@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Copies the analyst plugin's engine (danielshenmuan/fantasy-basketball-analyst, engine/src) into lib/engine,
+# pinned to one commit, so the site's Health Check scores teams exactly as the plugin does.
+#
+#   scripts/sync-engine.sh            # latest main
+#   scripts/sync-engine.sh <sha|ref>  # a given commit, branch or tag
+#   ENGINE_DIR=../fantasy-basketball-analyst scripts/sync-engine.sh   # from a local checkout (records its HEAD)
+#
+# Never edit lib/engine by hand: fix the engine in the plugin repo, then sync again.
+set -euo pipefail
+
+REPO="danielshenmuan/fantasy-basketball-analyst"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DEST="$ROOT/lib/engine"
+REF="${1:-main}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+if [[ -n "${ENGINE_DIR:-}" ]]; then
+  SRC="$(cd "$ENGINE_DIR" && pwd)/engine/src"
+  SHA="$(git -C "$ENGINE_DIR" rev-parse HEAD)"
+  if [[ -n "$(git -C "$ENGINE_DIR" status --porcelain -- engine/src)" ]]; then
+    echo "warning: $ENGINE_DIR has uncommitted engine changes; the recorded commit will not match" >&2
+  fi
+else
+  SHA="$(curl -fsSL "https://api.github.com/repos/$REPO/commits/$REF" | sed -n 's/^  "sha": "\([0-9a-f]*\)",$/\1/p' | head -1)"
+  [[ -n "$SHA" ]] || { echo "could not resolve $REF in $REPO" >&2; exit 1; }
+  curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$SHA" | tar -xz -C "$TMP"
+  SRC="$(echo "$TMP"/*/engine/src)"
+fi
+
+rm -rf "$DEST"
+mkdir -p "$DEST"
+cp "$SRC"/*.ts "$DEST"/
+rm -f "$DEST/cli.ts" # file and network I/O for the plugin's command line; the site loads the data itself
+
+VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)".*/\1/p' "$DEST/fantasyValue.ts")"
+cat > "$DEST/ENGINE.md" <<EOF
+# Vendored analyst engine: do not edit
+
+Copied by \`scripts/sync-engine.sh\` from $REPO, engine/src.
+
+- Commit: $SHA
+- Engine version: $VERSION
+
+Change the engine in the plugin repo, then run the script again.
+EOF
+echo "lib/engine <- $REPO@$SHA (engine $VERSION)"
