@@ -116,6 +116,13 @@ export default function PrivacyPage() {
           </p>
         </Section>
 
+        <p className="text-sm text-ink-48">
+          Looking for the NBA stats API and Custom GPT policy?{" "}
+          <Link href="/privacy/api" className="text-primary hover:underline">
+            Read it here
+          </Link>
+          .
+        </p>
       </div>
     </main>
   );
