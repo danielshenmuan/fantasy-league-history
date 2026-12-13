@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { HealthReport, HealthResult, NameProblem } from "@/lib/health";
 import { HealthReportView } from "./HealthReportView";
+import YahooTeamPicker, { type PickedTeam } from "@/app/components/YahooTeamPicker";
 
 /** "Max Strus IL", "Max Strus (IL)", "Max Strus, IL" mark a player on the injured list. */
 const IL_SUFFIX = /[\s,(]+IL\)?\s*$/i;
@@ -25,8 +26,7 @@ export function HealthCheckForm({ initial, sampleRoster }: { initial: HealthRepo
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function check(body: { teams: number; rosterSpots: number; players: { name: string; il?: boolean }[] }) {
     setBusy(true);
     setError("");
     setNames([]);
@@ -34,7 +34,7 @@ export function HealthCheckForm({ initial, sampleRoster }: { initial: HealthRepo
       const res = await fetch("/api/health-check", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ teams: Number(teams), rosterSpots: Number(rosterSpots), players: parseRoster(roster) }),
+        body: JSON.stringify(body),
       });
       const data = (await res.json()) as HealthResult;
       if (data.ok) {
@@ -52,6 +52,35 @@ export function HealthCheckForm({ initial, sampleRoster }: { initial: HealthRepo
     }
   }
 
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    void check({ teams: Number(teams), rosterSpots: Number(rosterSpots), players: parseRoster(roster) });
+  }
+
+  /** Fill the form from the user's Yahoo team (read live) and run the check. */
+  async function fromYahoo(team: PickedTeam) {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/yahoo/team?team_key=${encodeURIComponent(team.team_key)}`);
+      if (!res.ok) {
+        setError(res.status === 401 ? "Your Yahoo sign-in expired. Sign in again." : "Yahoo didn't answer. Try again in a minute.");
+        setBusy(false);
+        return;
+      }
+      const t = (await res.json()) as { teams: number | null; roster_spots: number; players: { name: string; il: boolean }[] };
+      const players = t.players.map((p) => ({ name: p.name, ...(p.il ? { il: true } : {}) }));
+      const leagueTeams = t.teams ?? Number(teams);
+      setRoster(players.map((p) => (p.il ? `${p.name} IL` : p.name)).join("\n"));
+      setTeams(String(leagueTeams));
+      setRosterSpots(String(t.roster_spots));
+      await check({ teams: leagueTeams, rosterSpots: t.roster_spots, players });
+    } catch {
+      setError("Something went wrong. Try again.");
+      setBusy(false);
+    }
+  }
+
   function pickOption(input: string, option: string) {
     setRoster((text) => text.split("\n").map((line) => (line.trim().replace(IL_SUFFIX, "").trim() === input ? line.replace(input, option) : line)).join("\n"));
     setNames((list) => list.filter((n) => n.input !== input));
@@ -61,6 +90,8 @@ export function HealthCheckForm({ initial, sampleRoster }: { initial: HealthRepo
     <div className="space-y-16">
       <form onSubmit={submit} className="space-y-4 rounded-[20px] bg-parchment p-6" aria-labelledby="your-team">
         <h2 id="your-team" className="title-2">Your team</h2>
+        <YahooTeamPicker next="/health-check" label="Check this team" onPick={fromYahoo} busy={busy} />
+        <p className="callout text-ink-48">Or paste a roster.</p>
         <p className="callout text-ink-48">
           One player per line. Add &ldquo;IL&rdquo; after a name for a player on the injured list.
         </p>

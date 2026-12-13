@@ -53,7 +53,7 @@ export default async function HealthCheckPage() {
           <h2 className="headline">Same engine as the Fantasy Analyst plugin.</h2>
           <p className="callout mt-2 text-white/70">
             Every number here comes from the analyst engine and the nightly player data, so the site and the plugin agree.
-            Picking your team straight from Yahoo comes once Yahoo approves our access.
+            Pick your team from Yahoo to check it without typing; we read it live and keep no copy.
           </p>
         </section>
       </div>
