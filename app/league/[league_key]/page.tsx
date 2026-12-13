@@ -178,12 +178,14 @@ export default function LeaguePage() {
         </section>
 
         <section>
-          <h2 className="title-2 mb-6">All-time leaderboard</h2>
+          <h2 className="title-2 mb-2">All-time leaderboard</h2>
+          <p className="caption mb-6 text-ink-48">{finishedNote(history)}</p>
           <LeaderboardTable history={history} />
         </section>
 
         <section>
-          <h2 className="title-2 mb-6">Head-to-head records</h2>
+          <h2 className="title-2 mb-2">Head-to-head records</h2>
+          <p className="caption mb-6 text-ink-48">{finishedNote(history)} Completed matchups only, playoffs included, consolation games left out.</p>
           <H2HMatrix history={history} allTime={allTime} />
         </section>
 
@@ -194,4 +196,12 @@ export default function LeaguePage() {
       </div>
     </main>
   );
+}
+
+/** Which seasons the all-time numbers cover. */
+function finishedNote(history: LeagueHistory): string {
+  const done = history.seasons.filter((s) => s.finished !== false && !s.partial).map((s) => s.year);
+  const live = history.seasons.filter((s) => s.finished === false).map((s) => s.year);
+  const span = done.length ? `Finished seasons ${Math.min(...done)}–${Math.max(...done)}.` : "No finished seasons yet.";
+  return live.length ? `${span} ${live.join(", ")} is in progress and not counted yet.` : span;
 }

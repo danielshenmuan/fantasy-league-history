@@ -26,27 +26,39 @@ function extractLeagueNode(parsed: AnyObj): AnyObj {
   return parsed?.fantasy_content?.league ?? parsed?.league ?? {};
 }
 
-async function fetchLeagueMeta(
-  client: YahooClient,
-  league_key: string,
-): Promise<{
+export type SeasonMeta = {
   league_name: string;
   season: number;
   num_teams: number;
   renew: string | null;
-}> {
-  const parsed = await client.get<AnyObj>(`/league/${league_key};out=metadata`);
-  const league = extractLeagueNode(parsed);
+  is_finished: boolean;
+  start_week: number;
+  end_week: number;
+  num_playoff_teams: number | null;
+};
+
+export function parseLeagueMeta(league: AnyObj): SeasonMeta {
   // Yahoo exposes `renew` = previous season's league (format "gamekey_leagueid"),
   // and `renewed` = next season's league. We walk backwards via `renew`.
   const renewRaw = league.renew;
   const renew = renewRaw && String(renewRaw).trim() !== "" ? String(renewRaw) : null;
+  const playoffTeams = num(league?.settings?.num_playoff_teams, NaN);
+  const usesPlayoff = String(league?.settings?.uses_playoff ?? "1") !== "0";
   return {
     league_name: String(league.name ?? ""),
     season: num(league.season),
     num_teams: num(league.num_teams),
     renew,
+    is_finished: String(league.is_finished ?? "") === "1",
+    start_week: num(league.start_week, 1) || 1,
+    end_week: num(league.end_week, 0),
+    num_playoff_teams: usesPlayoff && Number.isFinite(playoffTeams) ? playoffTeams : usesPlayoff ? null : 0,
   };
+}
+
+async function fetchLeagueMeta(client: YahooClient, league_key: string): Promise<SeasonMeta> {
+  const parsed = await client.get<AnyObj>(`/league/${league_key};out=settings`);
+  return parseLeagueMeta(extractLeagueNode(parsed));
 }
 
 async function fetchLeagueStandings(
@@ -66,14 +78,25 @@ function extractPointsScored(team: AnyObj): number {
   return num(team?.team_standings?.points_for);
 }
 
-function inferPlayoffResult(rank: number, seed: number | null): PlayoffResult {
-  if (!rank) return "none";
+/**
+ * A finished season's playoff result from Yahoo's final rank and the league's own
+ * playoff team count (seed = regular-season finish). Unfinished seasons have none yet.
+ */
+export function playoffResult(
+  rank: number,
+  seed: number | null,
+  finished: boolean,
+  numPlayoffTeams: number | null,
+): PlayoffResult {
+  if (!finished || !rank) return "none";
+  if (numPlayoffTeams === 0) return rank === 1 ? "champion" : "none";
   if (rank === 1) return "champion";
   if (rank === 2) return "runner_up";
+  const n = numPlayoffTeams ?? 6;
+  const inPlayoffs = seed != null && seed > 0 ? seed <= n : rank <= n;
+  if (!inPlayoffs) return "none";
   if (rank <= 4) return "semifinal";
-  if (rank <= 6) return "quarterfinal";
-  if (seed && seed <= 6) return "quarterfinal";
-  return "none";
+  return "quarterfinal";
 }
 
 /**
@@ -101,47 +124,64 @@ export function dedupeSeasonKeys(rows: TeamSeason[]): TeamSeason[] {
   return rows.map((r) => ((counts.get(r.manager_guid) ?? 0) > 1 ? { ...r, manager_guid: `t.${r.team_key}` } : r));
 }
 
+/** A team logo the manager uploaded (Yahoo's stock logos live on s.yimg.com and are shared). */
+export function customLogo(url: unknown): string | null {
+  const u = String(url ?? "").trim();
+  if (!u || /s\.yimg\.com|\/dflt|default/i.test(u)) return null;
+  return u;
+}
+
 /**
  * When Yahoo hides the nickname too (older seasons), a team only has a team-key id.
- * Link it to the manager of the same exact team name in the neighbouring season, when that
- * name is unique in both seasons and the manager isn't already in this season.
- * Then recompute each season's champion / winner / last place keys.
+ * Link it to a known manager from another season by, in order: the same custom team logo,
+ * else the same exact team name. The match must be unique in both seasons and the manager
+ * must not already have a team in this season. The nearest season is tried first, so a
+ * manager who sat out a season still links (e.g. 2022 -> 2024).
  */
 export function linkByTeamName(seasons: Season[]): void {
   const sorted = [...seasons].sort((a, b) => a.year - b.year);
-  const uniqueByName = (rows: TeamSeason[]) => {
+  const uniqueBy = (rows: TeamSeason[], f: (r: TeamSeason) => string | null) => {
     const m = new Map<string, TeamSeason | null>();
     for (const r of rows) {
-      const n = r.team_name.trim();
-      if (n) m.set(n, m.has(n) ? null : r);
+      const k = f(r);
+      if (k) m.set(k, m.has(k) ? null : r);
     }
     return m;
   };
-  const pass = (order: Season[]) => {
-    for (let i = 1; i < order.length; i++) {
-      const target = order[i];
-      const neighbour = uniqueByName(order[i - 1].standings);
-      const mine = uniqueByName(target.standings);
+  const byLogo = (r: TeamSeason) => customLogo(r.team_logo);
+  const byName = (r: TeamSeason) => r.team_name.trim() || null;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < sorted.length; i++) {
+      const target = sorted[i];
       const used = new Set(target.standings.map((r) => r.manager_guid));
+      const others = sorted
+        .map((s, j) => ({ s, d: Math.abs(j - i), later: j > i }))
+        .filter((o) => o.d > 0)
+        .sort((a, b) => a.d - b.d || Number(b.later) - Number(a.later));
       for (const row of target.standings) {
         if (!row.manager_guid.startsWith("t.")) continue;
-        const name = row.team_name.trim();
-        const match = mine.get(name) ? neighbour.get(name) : null;
-        if (match && !match.manager_guid.startsWith("t.") && !used.has(match.manager_guid)) {
-          used.add(match.manager_guid);
-          row.manager_guid = match.manager_guid;
+        let found: string | null = null;
+        for (const f of [byLogo, byName]) {
+          const key = f(row);
+          if (!key || uniqueBy(target.standings, f).get(key) !== row) continue;
+          for (const { s } of others) {
+            const match = uniqueBy(s.standings, f).get(key);
+            if (match && !match.manager_guid.startsWith("t.") && !used.has(match.manager_guid)) {
+              found = match.manager_guid;
+              break;
+            }
+          }
+          if (found) break;
+        }
+        if (found) {
+          used.add(found);
+          row.manager_guid = found;
+          changed = true;
         }
       }
     }
-  };
-  pass([...sorted].reverse()); // newest first: older hidden seasons borrow from the next one
-  pass(sorted); // then forward, for a hidden season after a visible one
-  for (const season of seasons) {
-    const st = season.standings;
-    season.champion_guid = st.find((t) => t.playoff_result === "champion")?.manager_guid ?? null;
-    season.regular_season_winner_guid =
-      (st.find((t) => t.playoff_seed === 1) ?? [...st].sort((a, b) => b.wins - a.wins)[0])?.manager_guid ?? null;
-    season.last_place_guid = st[st.length - 1]?.manager_guid ?? null;
   }
 }
 
@@ -163,34 +203,33 @@ export function parseTeam(team: AnyObj): TeamSeason {
     points_for: extractPointsScored(team),
     points_against: num(standings.points_against),
     playoff_seed: seed,
-    playoff_result: inferPlayoffResult(rank, seed),
+    playoff_result: "none",
+    team_logo: customLogo(arr(team.team_logos?.team_logo)[0]?.url),
   };
 }
 
 async function fetchSeason(
   client: YahooClient,
-  league_key: string,
-  year: number,
+  link: ChainLink,
 ): Promise<Season> {
+  const { league_key, year } = link;
   try {
     const rawTeams = await fetchLeagueStandings(client, league_key);
-    const standings = dedupeSeasonKeys(rawTeams.map(parseTeam)).sort((a, b) => a.final_rank - b.final_rank);
-    const champion = standings.find((t) => t.playoff_result === "champion") ?? null;
-    const last = standings[standings.length - 1] ?? null;
-    const regularSeasonWinner =
-      standings.find((t) => t.playoff_seed === 1) ??
-      [...standings].sort((a, b) => b.wins - a.wins)[0] ??
-      null;
+    const standings = dedupeSeasonKeys(rawTeams.map(parseTeam))
+      .map((t) => ({ ...t, playoff_result: playoffResult(t.final_rank, t.playoff_seed, link.is_finished, link.num_playoff_teams) }))
+      .sort((a, b) => a.final_rank - b.final_rank);
     return {
       year,
       league_key,
       standings,
-      champion_guid: champion?.manager_guid ?? null,
-      regular_season_winner_guid: regularSeasonWinner?.manager_guid ?? null,
-      last_place_guid: last?.manager_guid ?? null,
+      champion_guid: null,
+      regular_season_winner_guid: null,
+      last_place_guid: null,
+      finished: link.is_finished,
+      num_playoff_teams: link.num_playoff_teams,
     };
   } catch (err) {
-    console.warn(`[history] season ${year} (${league_key}) failed:`, err);
+    console.warn(`[history] season ${year} (${league_key}) failed:`, err instanceof Error ? err.message.slice(0, 120) : err);
     return {
       year,
       league_key,
@@ -199,27 +238,38 @@ async function fetchSeason(
       regular_season_winner_guid: null,
       last_place_guid: null,
       partial: true,
+      finished: link.is_finished,
+      num_playoff_teams: link.num_playoff_teams,
     };
   }
 }
 
-async function walkRenewalChain(
-  client: YahooClient,
-  currentKey: string,
-): Promise<Array<{ league_key: string; year: number; league_name: string; num_teams: number }>> {
-  const chain: Array<{ league_key: string; year: number; league_name: string; num_teams: number }> = [];
+/** Trophy-case keys, only for finished seasons. */
+export function setSeasonHonours(season: Season): void {
+  const st = season.standings;
+  if (season.finished === false || st.length === 0) {
+    season.champion_guid = null;
+    season.regular_season_winner_guid = null;
+    season.last_place_guid = null;
+    return;
+  }
+  season.champion_guid = st.find((t) => t.final_rank === 1)?.manager_guid ?? null;
+  season.regular_season_winner_guid =
+    (st.find((t) => t.playoff_seed === 1) ?? [...st].sort((a, b) => b.wins - a.wins)[0])?.manager_guid ?? null;
+  season.last_place_guid = [...st].sort((a, b) => b.final_rank - a.final_rank)[0]?.manager_guid ?? null;
+}
+
+type ChainLink = SeasonMeta & { league_key: string; year: number };
+
+async function walkRenewalChain(client: YahooClient, currentKey: string): Promise<ChainLink[]> {
+  const chain: ChainLink[] = [];
   let key: string | null = currentKey;
   const seen = new Set<string>();
   while (key && !seen.has(key)) {
     seen.add(key);
     try {
       const meta = await fetchLeagueMeta(client, key);
-      chain.push({
-        league_key: key,
-        year: meta.season,
-        league_name: meta.league_name,
-        num_teams: meta.num_teams,
-      });
+      chain.push({ ...meta, league_key: key, year: meta.season });
       if (!meta.renew) break;
       const rf = meta.renew;
       if (rf.includes(".l.")) {
@@ -231,7 +281,7 @@ async function walkRenewalChain(
         break;
       }
     } catch (err) {
-      console.warn(`[history] chain walk failed at ${key}:`, err);
+      console.warn(`[history] chain walk stopped at ${key}:`, err instanceof Error ? err.message.slice(0, 120) : err);
       break;
     }
   }
@@ -240,7 +290,11 @@ async function walkRenewalChain(
 
 // ── Scoreboard / H2H ────────────────────────────────────────────────────────
 
-function parseMatchupsFromLeague(
+/**
+ * Add one season's matchups to h2h. Only completed matchups count (status "postevent");
+ * future and live weeks and consolation games are skipped. A tie needs Yahoo's is_tied flag.
+ */
+export function addMatchups(
   league: AnyObj,
   teamKeyToGuid: Record<string, string>,
   h2h: Record<string, Record<string, H2HRecord>>,
@@ -249,12 +303,10 @@ function parseMatchupsFromLeague(
     h2h[a] ??= {};
     h2h[a][b] ??= { wins: 0, losses: 0, ties: 0 };
   }
-
-  // Scoreboard may be a single object or array (one per week in a batched call)
-  const scoreboards = arr(league?.scoreboard ?? league?.["scoreboard"]);
-  for (const sb of scoreboards) {
+  for (const sb of arr(league?.scoreboard)) {
     for (const matchup of arr(sb?.matchups?.matchup)) {
-      const winnerKey = String(matchup.winner_team_key ?? "");
+      if (String(matchup.status ?? "") !== "postevent") continue;
+      if (String(matchup.is_consolation ?? "0") === "1") continue;
       const sides = arr(matchup.teams?.team);
       if (sides.length !== 2) continue;
       const [side_a, side_b] = sides;
@@ -264,76 +316,48 @@ function parseMatchupsFromLeague(
 
       ensure(guid_a, guid_b);
       ensure(guid_b, guid_a);
-
-      const aWon = String(side_a.team_key) === winnerKey;
-      const bWon = String(side_b.team_key) === winnerKey;
-      if (aWon) { h2h[guid_a][guid_b].wins++; h2h[guid_b][guid_a].losses++; }
-      else if (bWon) { h2h[guid_b][guid_a].wins++; h2h[guid_a][guid_b].losses++; }
-      else { h2h[guid_a][guid_b].ties++; h2h[guid_b][guid_a].ties++; }
+      const winnerKey = String(matchup.winner_team_key ?? "");
+      if (String(matchup.is_tied ?? "0") === "1") {
+        h2h[guid_a][guid_b].ties++; h2h[guid_b][guid_a].ties++;
+      } else if (winnerKey === String(side_a.team_key)) {
+        h2h[guid_a][guid_b].wins++; h2h[guid_b][guid_a].losses++;
+      } else if (winnerKey === String(side_b.team_key)) {
+        h2h[guid_b][guid_a].wins++; h2h[guid_a][guid_b].losses++;
+      }
     }
   }
 }
 
-async function fetchH2HForSeason(
+async function addSeasonH2H(
   client: YahooClient,
   season: Season,
-): Promise<Record<string, Record<string, H2HRecord>>> {
-  const h2h: Record<string, Record<string, H2HRecord>> = {};
-  const weeks = Array.from({ length: 22 }, (_, i) => i + 1).join(",");
-
+  link: ChainLink,
+  h2h: Record<string, Record<string, H2HRecord>>,
+): Promise<void> {
   // Same manager keys as the standings, so H2H lines up with the leaderboard.
   const teamKeyToGuid: Record<string, string> = {};
   for (const t of season.standings) {
     if (t.team_key && t.manager_guid) teamKeyToGuid[t.team_key] = t.manager_guid;
   }
-
+  const end = link.end_week > 0 ? link.end_week : 24;
+  const weeks: number[] = [];
+  for (let w = link.start_week || 1; w <= end; w++) weeks.push(w);
   try {
-    const parsed = await client.get<AnyObj>(
-      `/league/${season.league_key}/scoreboard;week=${weeks}`,
-    );
-    const league = extractLeagueNode(parsed);
-    parseMatchupsFromLeague(league, teamKeyToGuid, h2h);
-  } catch {
-    // ignore seasons that fail
+    const parsed = await client.get<AnyObj>(`/league/${season.league_key}/scoreboard;week=${weeks.join(",")}`);
+    addMatchups(extractLeagueNode(parsed), teamKeyToGuid, h2h);
+  } catch (err) {
+    console.warn(`[history] H2H ${season.year} failed:`, err instanceof Error ? err.message.slice(0, 120) : err);
   }
-
-  return h2h;
-}
-
-async function buildH2H(
-  client: YahooClient,
-  chain: Array<{ league_key: string; num_teams: number }>,
-  seasons: Season[],
-): Promise<Record<string, Record<string, H2HRecord>>> {
-  const h2h: Record<string, Record<string, H2HRecord>> = {};
-
-  const validSeasons = chain
-    .map((link) => seasons.find((s) => s.league_key === link.league_key))
-    .filter((s): s is Season => !!s && !s.partial);
-
-  const results = await Promise.all(validSeasons.map((s) => fetchH2HForSeason(client, s)));
-
-  for (const result of results) {
-    for (const [guid_a, opponents] of Object.entries(result)) {
-      h2h[guid_a] ??= {};
-      for (const [guid_b, record] of Object.entries(opponents)) {
-        h2h[guid_a][guid_b] ??= { wins: 0, losses: 0, ties: 0 };
-        h2h[guid_a][guid_b].wins += record.wins;
-        h2h[guid_a][guid_b].losses += record.losses;
-        h2h[guid_a][guid_b].ties += record.ties;
-      }
-    }
-  }
-
-  return h2h;
 }
 
 // ── Leaderboard ──────────────────────────────────────────────────────────────
 
-function buildLeaderboard(
+export function buildLeaderboard(
   managers: Manager[],
   seasons: Season[],
 ): ManagerStats[] {
+  // All-time numbers use finished seasons only; the season in progress counts once it ends.
+  seasons = seasons.filter((s) => s.finished !== false);
   return managers.map((manager) => {
     const played = seasons.filter((s) =>
       s.standings.some((t) => t.manager_guid === manager.manager_guid),
@@ -406,11 +430,10 @@ export async function buildLeagueHistory(
     throw new Error(`No league metadata for ${currentLeagueKey}`);
   }
 
-  const seasons = await Promise.all(
-    chain.map((link) => fetchSeason(client, link.league_key, link.year)),
-  );
+  const seasons = await Promise.all(chain.map((link) => fetchSeason(client, link)));
   seasons.sort((a, b) => a.year - b.year);
   linkByTeamName(seasons);
+  seasons.forEach(setSeasonHonours);
 
   const managerMap = new Map<string, Manager>();
   for (const season of seasons) {
@@ -441,14 +464,13 @@ export async function buildLeagueHistory(
   const managers = [...managerMap.values()].sort((a, b) => a.first_season - b.first_season);
   const leaderboard = buildLeaderboard(managers, seasons);
 
-  // H2H: last 3 seasons only (2 API calls per season = ~6 total, well within 60s)
-  const recentSeasons = [...seasons].sort((a, b) => b.year - a.year).slice(0, 3);
-  const h2hChain = recentSeasons.map((s) => ({
-    league_key: s.league_key,
-    num_teams: s.standings.length,
-  }));
-  const [h2h, stat_categories] = await Promise.all([
-    buildH2H(client, h2hChain, recentSeasons),
+  // H2H: every finished season, one scoreboard call each (calls are paced 1/s).
+  const h2h: Record<string, Record<string, H2HRecord>> = {};
+  const h2hSeasons = seasons.filter((s) => s.finished !== false && !s.partial);
+  const [, stat_categories] = await Promise.all([
+    Promise.all(
+      h2hSeasons.map((s) => addSeasonH2H(client, s, chain.find((c) => c.league_key === s.league_key)!, h2h)),
+    ),
     fetchStatCategories(client, currentLeagueKey),
   ]);
 
