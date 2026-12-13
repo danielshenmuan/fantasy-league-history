@@ -76,7 +76,76 @@ function inferPlayoffResult(rank: number, seed: number | null): PlayoffResult {
   return "none";
 }
 
-function parseTeam(team: AnyObj): TeamSeason {
+/**
+ * Yahoo now sends the literal guid "--hidden--" for every manager (seen Dec 2026), so the
+ * guid can no longer tell managers apart. The site's manager key is, in order:
+ * the real guid; else the manager's Yahoo nickname (links one person across seasons);
+ * else the team key (that season only). Keys are URL-safe because they appear in links.
+ */
+export function isRealGuid(guid: unknown): boolean {
+  const g = String(guid ?? "").trim();
+  return g !== "" && !/hidden/i.test(g);
+}
+
+export function managerKeyOf(manager: AnyObj, teamKey: string): string {
+  if (isRealGuid(manager?.guid)) return String(manager.guid).trim();
+  const nick = String(manager?.nickname ?? "").trim();
+  if (nick && !/hidden/i.test(nick)) return `n.${Buffer.from(nick, "utf-8").toString("base64url")}`;
+  return `t.${teamKey}`;
+}
+
+/** Two teams in one season must never share a key: fall back to their team keys. */
+export function dedupeSeasonKeys(rows: TeamSeason[]): TeamSeason[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.manager_guid, (counts.get(r.manager_guid) ?? 0) + 1);
+  return rows.map((r) => ((counts.get(r.manager_guid) ?? 0) > 1 ? { ...r, manager_guid: `t.${r.team_key}` } : r));
+}
+
+/**
+ * When Yahoo hides the nickname too (older seasons), a team only has a team-key id.
+ * Link it to the manager of the same exact team name in the neighbouring season, when that
+ * name is unique in both seasons and the manager isn't already in this season.
+ * Then recompute each season's champion / winner / last place keys.
+ */
+export function linkByTeamName(seasons: Season[]): void {
+  const sorted = [...seasons].sort((a, b) => a.year - b.year);
+  const uniqueByName = (rows: TeamSeason[]) => {
+    const m = new Map<string, TeamSeason | null>();
+    for (const r of rows) {
+      const n = r.team_name.trim();
+      if (n) m.set(n, m.has(n) ? null : r);
+    }
+    return m;
+  };
+  const pass = (order: Season[]) => {
+    for (let i = 1; i < order.length; i++) {
+      const target = order[i];
+      const neighbour = uniqueByName(order[i - 1].standings);
+      const mine = uniqueByName(target.standings);
+      const used = new Set(target.standings.map((r) => r.manager_guid));
+      for (const row of target.standings) {
+        if (!row.manager_guid.startsWith("t.")) continue;
+        const name = row.team_name.trim();
+        const match = mine.get(name) ? neighbour.get(name) : null;
+        if (match && !match.manager_guid.startsWith("t.") && !used.has(match.manager_guid)) {
+          used.add(match.manager_guid);
+          row.manager_guid = match.manager_guid;
+        }
+      }
+    }
+  };
+  pass([...sorted].reverse()); // newest first: older hidden seasons borrow from the next one
+  pass(sorted); // then forward, for a hidden season after a visible one
+  for (const season of seasons) {
+    const st = season.standings;
+    season.champion_guid = st.find((t) => t.playoff_result === "champion")?.manager_guid ?? null;
+    season.regular_season_winner_guid =
+      (st.find((t) => t.playoff_seed === 1) ?? [...st].sort((a, b) => b.wins - a.wins)[0])?.manager_guid ?? null;
+    season.last_place_guid = st[st.length - 1]?.manager_guid ?? null;
+  }
+}
+
+export function parseTeam(team: AnyObj): TeamSeason {
   const managersNode = arr(team.managers?.manager);
   const primaryManager = managersNode[0] ?? {};
   const standings = team.team_standings ?? {};
@@ -84,7 +153,7 @@ function parseTeam(team: AnyObj): TeamSeason {
   const rank = num(standings.rank);
   const seed = standings.playoff_seed != null ? num(standings.playoff_seed) : null;
   return {
-    manager_guid: String(primaryManager.guid ?? ""),
+    manager_guid: managerKeyOf(primaryManager, String(team.team_key ?? "")),
     team_key: String(team.team_key ?? ""),
     team_name: String(team.name ?? ""),
     final_rank: rank,
@@ -105,9 +174,7 @@ async function fetchSeason(
 ): Promise<Season> {
   try {
     const rawTeams = await fetchLeagueStandings(client, league_key);
-    const standings = rawTeams
-      .map(parseTeam)
-      .sort((a, b) => a.final_rank - b.final_rank);
+    const standings = dedupeSeasonKeys(rawTeams.map(parseTeam)).sort((a, b) => a.final_rank - b.final_rank);
     const champion = standings.find((t) => t.playoff_result === "champion") ?? null;
     const last = standings[standings.length - 1] ?? null;
     const regularSeasonWinner =
@@ -209,27 +276,20 @@ function parseMatchupsFromLeague(
 
 async function fetchH2HForSeason(
   client: YahooClient,
-  league_key: string,
+  season: Season,
 ): Promise<Record<string, Record<string, H2HRecord>>> {
   const h2h: Record<string, Record<string, H2HRecord>> = {};
   const weeks = Array.from({ length: 22 }, (_, i) => i + 1).join(",");
 
-  let teamKeyToGuid: Record<string, string> = {};
-  try {
-    const parsed = await client.get<AnyObj>(`/league/${league_key}/teams`);
-    const league = extractLeagueNode(parsed);
-    for (const team of arr(league?.teams?.team)) {
-      const team_key = String(team.team_key ?? "");
-      const guid = String(arr(team.managers?.manager)[0]?.guid ?? "");
-      if (team_key && guid) teamKeyToGuid[team_key] = guid;
-    }
-  } catch {
-    return h2h;
+  // Same manager keys as the standings, so H2H lines up with the leaderboard.
+  const teamKeyToGuid: Record<string, string> = {};
+  for (const t of season.standings) {
+    if (t.team_key && t.manager_guid) teamKeyToGuid[t.team_key] = t.manager_guid;
   }
 
   try {
     const parsed = await client.get<AnyObj>(
-      `/league/${league_key}/scoreboard;week=${weeks}`,
+      `/league/${season.league_key}/scoreboard;week=${weeks}`,
     );
     const league = extractLeagueNode(parsed);
     parseMatchupsFromLeague(league, teamKeyToGuid, h2h);
@@ -247,14 +307,11 @@ async function buildH2H(
 ): Promise<Record<string, Record<string, H2HRecord>>> {
   const h2h: Record<string, Record<string, H2HRecord>> = {};
 
-  const validLinks = chain.filter((link) => {
-    const season = seasons.find((s) => s.league_key === link.league_key);
-    return season && !season.partial;
-  });
+  const validSeasons = chain
+    .map((link) => seasons.find((s) => s.league_key === link.league_key))
+    .filter((s): s is Season => !!s && !s.partial);
 
-  const results = await Promise.all(
-    validLinks.map((link) => fetchH2HForSeason(client, link.league_key)),
-  );
+  const results = await Promise.all(validSeasons.map((s) => fetchH2HForSeason(client, s)));
 
   for (const result of results) {
     for (const [guid_a, opponents] of Object.entries(result)) {
@@ -353,6 +410,7 @@ export async function buildLeagueHistory(
     chain.map((link) => fetchSeason(client, link.league_key, link.year)),
   );
   seasons.sort((a, b) => a.year - b.year);
+  linkByTeamName(seasons);
 
   const managerMap = new Map<string, Manager>();
   for (const season of seasons) {
