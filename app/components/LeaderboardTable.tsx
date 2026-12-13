@@ -36,7 +36,8 @@ export default function LeaderboardTable({ history }: Props) {
     history.managers.map((m, i) => [m.manager_guid, PALETTE[i % PALETTE.length]]),
   );
 
-  const sorted = [...history.leaderboard].sort((a, b) => {
+  // Managers whose only season is still in progress have nothing to rank yet.
+  const sorted = history.leaderboard.filter((m) => m.seasons_played > 0).sort((a, b) => {
     let diff = 0;
     if (sortKey === "avg_finish") {
       // lower avg finish = better, so invert

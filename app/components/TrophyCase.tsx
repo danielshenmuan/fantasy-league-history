@@ -32,6 +32,9 @@ export default function TrophyCase({ history }: Props) {
               className="border-t border-divider-soft"
             >
               <td className="py-3 px-4 font-mono text-ink">{season.year}</td>
+              {season.finished === false ? (
+                <td colSpan={3} className="py-3 px-4 text-ink-48">In progress</td>
+              ) : (<>
               <td className="py-3 px-4 text-ink">
                 {nameFor(history, season.champion_guid, season.year)}
               </td>
@@ -41,6 +44,7 @@ export default function TrophyCase({ history }: Props) {
               <td className="py-3 px-4 text-ink">
                 {nameFor(history, season.last_place_guid, season.year)}
               </td>
+              </>)}
             </tr>
           ))}
         </tbody>

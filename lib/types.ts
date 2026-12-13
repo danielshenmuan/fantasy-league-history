@@ -52,6 +52,10 @@ export type Season = {
   regular_season_winner_guid: string | null;
   last_place_guid: string | null;
   partial?: boolean;
+  /** false while the season is still being played; such a season adds nothing to all-time stats. Missing = finished. */
+  finished?: boolean;
+  /** Teams that make the playoffs, from the league settings. */
+  num_playoff_teams?: number | null;
 };
 
 export type Manager = {

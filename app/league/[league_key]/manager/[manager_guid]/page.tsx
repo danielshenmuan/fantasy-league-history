@@ -144,20 +144,27 @@ export default function ManagerPage() {
         rank: team.final_rank,
         wins: team.wins,
         losses: team.losses,
+        ties: team.ties,
         points_for: team.points_for,
         league_avg: Math.round(leagueAvg),
         team_name: team.team_name,
         playoff_result: team.playoff_result,
+        finished: s.finished !== false,
       };
     })
     .filter((r): r is NonNullable<typeof r> => r !== null);
 
-  const bestFinish = seasons.length ? Math.min(...seasons.map((s) => s.rank)) : null;
-  const worstFinish = seasons.length ? Math.max(...seasons.map((s) => s.rank)) : null;
-  const championships = seasons.filter((s) => s.playoff_result === "champion").length;
-  const playoffAppearances = seasons.filter((s) => s.playoff_result !== "none").length;
-  const totalWins = seasons.reduce((acc, s) => acc + s.wins, 0);
-  const totalLosses = seasons.reduce((acc, s) => acc + s.losses, 0);
+  // Career numbers count finished seasons only, the same way as the league leaderboard.
+  const done = seasons.filter((s) => s.finished && s.rank > 0);
+  const inProgress = seasons.find((s) => !s.finished);
+  const bestFinish = done.length ? Math.min(...done.map((s) => s.rank)) : null;
+  const worstFinish = done.length ? Math.max(...done.map((s) => s.rank)) : null;
+  const avgFinish = done.length ? done.reduce((a, s) => a + s.rank, 0) / done.length : null;
+  const championships = done.filter((s) => s.playoff_result === "champion").length;
+  const playoffAppearances = done.filter((s) => s.playoff_result !== "none").length;
+  const totalWins = done.reduce((acc, s) => acc + s.wins, 0);
+  const totalLosses = done.reduce((acc, s) => acc + s.losses, 0);
+  const totalTies = seasons.filter((s) => s.finished).reduce((acc, s) => acc + (s.ties ?? 0), 0);
 
   return (
     <main className="flex-1 text-ink">
@@ -179,13 +186,18 @@ export default function ManagerPage() {
           )}
         </header>
 
-        <section className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <section className="grid grid-cols-2 md:grid-cols-6 gap-4">
           <Stat label="Best finish" value={bestFinish ?? "—"} />
+          <Stat label="Avg finish" value={avgFinish !== null ? avgFinish.toFixed(1) : "—"} />
           <Stat label="Worst finish" value={worstFinish ?? "—"} />
           <Stat label="Championships" value={championships} />
           <Stat label="Playoff apps" value={playoffAppearances} />
-          <Stat label="All-time W–L" value={`${totalWins}–${totalLosses}`} />
+          <Stat label="All-time W–L–T" value={`${totalWins}–${totalLosses}–${totalTies}`} />
         </section>
+        <p className="caption text-ink-48">
+          Career numbers count finished seasons only ({done.length}).
+          {inProgress && ` ${inProgress.year} is in progress: ${ordinal(inProgress.rank)} so far, ${inProgress.wins}–${inProgress.losses}–${inProgress.ties}.`}
+        </p>
 
         <ManagerCharts seasons={seasons} />
 
@@ -273,4 +285,9 @@ export default function ManagerPage() {
       </div>
     </main>
   );
+}
+
+function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
 }
