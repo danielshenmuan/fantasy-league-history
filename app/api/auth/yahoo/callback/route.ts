@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { exchangeCode } from "@/lib/yahoo/client";
 import { setSession } from "@/lib/session";
+import { OAUTH_NONCE_COOKIE, OAUTH_NONCE_PATH, safeNext } from "@/lib/yahoo/oauth";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -8,11 +10,26 @@ export async function GET(req: Request) {
   const stateRaw = url.searchParams.get("state") ?? "";
   const error = url.searchParams.get("error");
 
-  if (error || !code) {
-    const base = new URL("/", req.url);
-    base.searchParams.set("auth_error", error ?? "no_code");
-    return NextResponse.redirect(base);
+  let state: { league?: string; next?: string; nonce?: string } = {};
+  try {
+    state = JSON.parse(Buffer.from(stateRaw, "base64url").toString());
+  } catch {
+    // no state
   }
+  const next = safeNext(state.next);
+
+  const fail = (reason: string) => {
+    const base = new URL(next || "/", req.url);
+    base.searchParams.set("auth_error", reason);
+    return NextResponse.redirect(base);
+  };
+
+  if (error || !code) return fail(error ?? "no_code");
+
+  const jar = await cookies();
+  const expected = jar.get(OAUTH_NONCE_COOKIE)?.value;
+  jar.set(OAUTH_NONCE_COOKIE, "", { path: OAUTH_NONCE_PATH, maxAge: 0 });
+  if (!expected || state.nonce !== expected) return fail("state_mismatch");
 
   const clientId = process.env.YAHOO_CLIENT_ID!;
   const clientSecret = process.env.YAHOO_CLIENT_SECRET!;
@@ -28,26 +45,11 @@ export async function GET(req: Request) {
 
     await setSession(tokens);
 
-    // Decode state to redirect back to the league the user wanted
-    let league = "";
-    try {
-      const decoded = JSON.parse(
-        Buffer.from(stateRaw, "base64url").toString(),
-      );
-      league = decoded.league ?? "";
-    } catch {
-      // no state, just go home
-    }
-
-    const dest = new URL("/", req.url);
-    if (league) {
-      dest.searchParams.set("league", league);
-    }
+    const dest = new URL(next || "/", req.url);
+    if (state.league) dest.searchParams.set("league", state.league);
     return NextResponse.redirect(dest);
   } catch (err) {
-    console.error("[auth/callback] token exchange failed:", err);
-    const base = new URL("/", req.url);
-    base.searchParams.set("auth_error", "exchange_failed");
-    return NextResponse.redirect(base);
+    console.error("[auth/callback] token exchange failed:", err instanceof Error ? err.message.slice(0, 200) : err);
+    return fail("exchange_failed");
   }
 }

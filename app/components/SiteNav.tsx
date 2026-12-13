@@ -13,6 +13,7 @@ export default function SiteNav() {
         <div className="callout flex items-center gap-5 whitespace-nowrap sm:gap-6">
           <Link href="/" className="text-ink-80 no-underline hover:text-primary">League History</Link>
           <Link href="/health-check" className="text-ink-80 no-underline hover:text-primary">Team Health</Link>
+          <Link href="/waiver" className="text-ink-80 no-underline hover:text-primary">Waivers</Link>
         </div>
       </nav>
     </header>
