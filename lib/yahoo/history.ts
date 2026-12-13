@@ -101,6 +101,50 @@ export function dedupeSeasonKeys(rows: TeamSeason[]): TeamSeason[] {
   return rows.map((r) => ((counts.get(r.manager_guid) ?? 0) > 1 ? { ...r, manager_guid: `t.${r.team_key}` } : r));
 }
 
+/**
+ * When Yahoo hides the nickname too (older seasons), a team only has a team-key id.
+ * Link it to the manager of the same exact team name in the neighbouring season, when that
+ * name is unique in both seasons and the manager isn't already in this season.
+ * Then recompute each season's champion / winner / last place keys.
+ */
+export function linkByTeamName(seasons: Season[]): void {
+  const sorted = [...seasons].sort((a, b) => a.year - b.year);
+  const uniqueByName = (rows: TeamSeason[]) => {
+    const m = new Map<string, TeamSeason | null>();
+    for (const r of rows) {
+      const n = r.team_name.trim();
+      if (n) m.set(n, m.has(n) ? null : r);
+    }
+    return m;
+  };
+  const pass = (order: Season[]) => {
+    for (let i = 1; i < order.length; i++) {
+      const target = order[i];
+      const neighbour = uniqueByName(order[i - 1].standings);
+      const mine = uniqueByName(target.standings);
+      const used = new Set(target.standings.map((r) => r.manager_guid));
+      for (const row of target.standings) {
+        if (!row.manager_guid.startsWith("t.")) continue;
+        const name = row.team_name.trim();
+        const match = mine.get(name) ? neighbour.get(name) : null;
+        if (match && !match.manager_guid.startsWith("t.") && !used.has(match.manager_guid)) {
+          used.add(match.manager_guid);
+          row.manager_guid = match.manager_guid;
+        }
+      }
+    }
+  };
+  pass([...sorted].reverse()); // newest first: older hidden seasons borrow from the next one
+  pass(sorted); // then forward, for a hidden season after a visible one
+  for (const season of seasons) {
+    const st = season.standings;
+    season.champion_guid = st.find((t) => t.playoff_result === "champion")?.manager_guid ?? null;
+    season.regular_season_winner_guid =
+      (st.find((t) => t.playoff_seed === 1) ?? [...st].sort((a, b) => b.wins - a.wins)[0])?.manager_guid ?? null;
+    season.last_place_guid = st[st.length - 1]?.manager_guid ?? null;
+  }
+}
+
 export function parseTeam(team: AnyObj): TeamSeason {
   const managersNode = arr(team.managers?.manager);
   const primaryManager = managersNode[0] ?? {};
@@ -366,6 +410,7 @@ export async function buildLeagueHistory(
     chain.map((link) => fetchSeason(client, link.league_key, link.year)),
   );
   seasons.sort((a, b) => a.year - b.year);
+  linkByTeamName(seasons);
 
   const managerMap = new Map<string, Manager>();
   for (const season of seasons) {

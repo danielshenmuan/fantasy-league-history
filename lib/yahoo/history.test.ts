@@ -37,3 +37,25 @@ describe("manager identity when Yahoo hides guids", () => {
     expect(rows.map((r) => r.manager_guid)).toEqual(["t.478.l.1.t.1", "t.478.l.1.t.2"]);
   });
 });
+
+import { linkByTeamName } from "./history";
+import type { Season, TeamSeason } from "../types";
+
+const row = (key: string, guid: string, name: string, rank: number): TeamSeason => ({
+  manager_guid: guid, team_key: key, team_name: name, final_rank: rank, wins: 1, losses: 1, ties: 0,
+  points_for: 0, points_against: 0, playoff_seed: null, playoff_result: rank === 1 ? "champion" : "none",
+});
+const season = (year: number, standings: TeamSeason[]): Season => ({
+  year, league_key: `x.l.${year}`, standings, champion_guid: null, regular_season_winner_guid: null, last_place_guid: null,
+});
+
+describe("linking seasons with hidden nicknames by team name", () => {
+  test("hidden season borrows keys from the next season by exact, unique team name", () => {
+    const s22 = season(2022, [row("a.t.1", "t.a.t.1", "BENJAMIN", 1), row("a.t.2", "t.a.t.2", "Dup", 2), row("a.t.3", "t.a.t.3", "Dup", 3), row("a.t.4", "t.a.t.4", "Gone", 4)]);
+    const s23 = season(2023, [row("b.t.1", "n.ben", "BENJAMIN", 2), row("b.t.2", "n.d1", "Dup", 1), row("b.t.3", "n.x", "Other", 3)]);
+    linkByTeamName([s22, s23]);
+    expect(s22.standings.map((r) => r.manager_guid)).toEqual(["n.ben", "t.a.t.2", "t.a.t.3", "t.a.t.4"]);
+    expect(s22.champion_guid).toBe("n.ben");
+    expect(s22.last_place_guid).toBe("t.a.t.4");
+  });
+});
