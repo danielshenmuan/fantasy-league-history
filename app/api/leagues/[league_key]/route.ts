@@ -1,51 +1,42 @@
 import { NextResponse } from "next/server";
-import { readCached, writeCache, isStale } from "@/lib/cache";
+import { DEMO_LEAGUE_KEY, readDemoLeague } from "@/lib/demo";
 import { getYahooClient } from "@/lib/yahoo/session-client";
 import { buildLeagueHistory } from "@/lib/yahoo/history";
 
 export const maxDuration = 60;
 
+// Yahoo data is read live for the signed-in user on every request and never stored
+// or cached (Yahoo Fantasy API agreement). Only the made-up demo league is on disk.
 export async function GET(
-  req: Request,
+  _req: Request,
   { params }: { params: Promise<{ league_key: string }> },
 ) {
   const { league_key } = await params;
-  const url = new URL(req.url);
-  const force = url.searchParams.get("refresh") === "1";
 
-  if (!force) {
-    const cached = await readCached(league_key);
-    if (cached && !isStale(cached)) {
-      return NextResponse.json(cached, {
-        headers: { "X-Cache": "HIT" },
-      });
-    }
+  if (league_key === DEMO_LEAGUE_KEY) {
+    const demo = await readDemoLeague();
+    if (demo) return NextResponse.json(demo);
   }
 
   const client = await getYahooClient();
   if (!client) {
-    const stale = await readCached(league_key);
-    if (stale) {
-      return NextResponse.json(stale, { headers: { "X-Cache": "STALE-NO-CLIENT" } });
-    }
-    return NextResponse.json(
-      { error: "yahoo_not_configured" },
-      { status: 503 },
-    );
+    return NextResponse.json({ error: "yahoo_not_configured" }, { status: 503 });
   }
 
   try {
     const history = await buildLeagueHistory(client, league_key);
-    await writeCache(history);
-    return NextResponse.json(history, { headers: { "X-Cache": "MISS" } });
+    return NextResponse.json(history, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (err) {
     console.error("[api] fetch failed:", err);
-    const stale = await readCached(league_key);
-    if (stale) {
-      return NextResponse.json(stale, { headers: { "X-Cache": "STALE-ERROR" } });
+    const message = err instanceof Error ? err.message : String(err);
+    // Expired or revoked Yahoo session: ask the user to sign in again.
+    if (/token refresh failed|Yahoo error 401/.test(message)) {
+      return NextResponse.json({ error: "yahoo_not_configured" }, { status: 503 });
     }
     return NextResponse.json(
-      { error: "fetch_failed", message: err instanceof Error ? err.message : String(err) },
+      { error: "fetch_failed", message },
       { status: 502 },
     );
   }

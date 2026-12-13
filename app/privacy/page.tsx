@@ -25,7 +25,7 @@ export default function PrivacyPage() {
 
         <header>
           <h1 className="title-1 text-ink">Privacy Policy</h1>
-          <p className="mt-2 text-sm text-ink-48">Last updated: April 2026</p>
+          <p className="mt-2 text-sm text-ink-48">Last updated: December 2026</p>
         </header>
 
         <Section title="What this app does">
@@ -57,10 +57,10 @@ export default function PrivacyPage() {
             HTTP-only browser cookie. It is never written to a database or logged.
           </p>
           <p>
-            <strong>League data</strong> — Your league history is temporarily cached on
-            the server to avoid re-fetching it on every visit. This cache is stored in
-            ephemeral server memory and resets automatically every few hours. It is never
-            stored in a permanent database.
+            <strong>League data</strong> — Your league data is read live from Yahoo each
+            time you load a page and is only shown to you on this site. We do not store,
+            cache or index Yahoo Fantasy data on our servers or in your browser&apos;s
+            storage. It is gone when you close or reload the tab.
           </p>
           <p>
             <strong>No account is created.</strong> We do not store your name, email

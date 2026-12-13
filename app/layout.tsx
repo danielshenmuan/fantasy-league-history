@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import SiteNav from "@/app/components/SiteNav";
+import YahooAttribution from "@/app/components/YahooAttribution";
 import "./globals.css";
 
 // Apple platforms get SF Pro via the system stack; Inter is the off-Apple substitute.
@@ -27,6 +28,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <SiteNav />
         {children}
+        <YahooAttribution />
         <Analytics />
       </body>
     </html>

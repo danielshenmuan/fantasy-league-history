@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { readCached } from "@/lib/cache";
 import { getYahooClient } from "@/lib/yahoo/session-client";
 import type { StatCategory } from "@/lib/types";
 
@@ -381,16 +380,52 @@ async function fetchSeasonMVP(
 }
 
 // ── Route handler ────────────────────────────────────────────────────────────
+//
+// POST body: the manager's teams and the league's scoring categories, taken from the
+// league history the page already loaded live. Nothing is read from a server cache:
+// Yahoo data may not be stored or cached (Yahoo Fantasy API agreement).
 
-export async function GET(
-  _req: Request,
-  { params }: { params: Promise<{ league_key: string; manager_guid: string }> },
-) {
-  const { league_key, manager_guid } = await params;
+type TeamEntry = { league_key: string; team_key: string; year: number; team_name: string };
 
-  const history = await readCached(league_key);
-  if (!history) {
-    return NextResponse.json({ error: "league_not_cached" }, { status: 404 });
+const LEAGUE_KEY_RE = /^\d+\.l\.\d+$/;
+const TEAM_KEY_RE = /^\d+\.l\.\d+\.t\.\d+$/;
+
+function parseBody(body: unknown): { teams: TeamEntry[]; cats: StatCategory[] } | null {
+  if (!body || typeof body !== "object") return null;
+  const b = body as AnyObj;
+  if (!Array.isArray(b.teams)) return null;
+  const teams: TeamEntry[] = [];
+  for (const t of b.teams.slice(0, 30)) {
+    if (
+      typeof t?.league_key !== "string" || !LEAGUE_KEY_RE.test(t.league_key) ||
+      typeof t?.team_key !== "string" || !TEAM_KEY_RE.test(t.team_key) ||
+      !Number.isInteger(t?.year)
+    ) {
+      return null;
+    }
+    teams.push({
+      league_key: t.league_key,
+      team_key: t.team_key,
+      year: t.year,
+      team_name: String(t.team_name ?? ""),
+    });
+  }
+  const cats: StatCategory[] = Array.isArray(b.stat_categories)
+    ? b.stat_categories
+        .filter((c: AnyObj) => Number.isFinite(Number(c?.stat_id)) && typeof c?.display_name === "string")
+        .map((c: AnyObj) => ({
+          stat_id: Number(c.stat_id),
+          display_name: String(c.display_name),
+          sort_order: Number(c.sort_order) === 0 ? 0 : 1,
+        }))
+    : [];
+  return { teams, cats };
+}
+
+export async function POST(req: Request) {
+  const parsed = parseBody(await req.json().catch(() => null));
+  if (!parsed) {
+    return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
 
   const client = await getYahooClient();
@@ -398,21 +433,10 @@ export async function GET(
     return NextResponse.json({ error: "no_yahoo_client" }, { status: 503 });
   }
 
-  const cats = toCats(history.stat_categories ?? []);
+  const cats = toCats(parsed.cats);
 
-  const teamEntries = history.seasons
-    .filter((s) => s.year >= SEASON_CUTOFF)
-    .map((s) => {
-      const team = s.standings.find((t) => t.manager_guid === manager_guid);
-      if (!team?.team_key) return null;
-      return {
-        league_key: s.league_key,
-        team_key: team.team_key,
-        year: s.year,
-        team_name: team.team_name,
-      };
-    })
-    .filter((e): e is NonNullable<typeof e> => e !== null)
+  const teamEntries = parsed.teams
+    .filter((e) => e.year >= SEASON_CUTOFF)
     .sort((a, b) => a.year - b.year);
 
   if (teamEntries.length === 0) {
@@ -431,5 +455,8 @@ export async function GET(
     return best;
   }, null);
 
-  return NextResponse.json<MVPResponse>({ by_year, all_time });
+  return NextResponse.json<MVPResponse>(
+    { by_year, all_time },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }

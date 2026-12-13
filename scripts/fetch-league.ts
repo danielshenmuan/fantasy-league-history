@@ -1,12 +1,10 @@
 #!/usr/bin/env bun
-// Phase 0 spike: fetch a league's history using the dev refresh token.
+// Dev check: fetch a league's history live with the dev refresh token and print a summary.
 // Usage: bun run scripts/fetch-league.ts <league_id_or_url_or_key>
 
 import { getDevYahooClient } from "@/lib/yahoo/dev-client";
 import { resolveLeagueKey } from "@/lib/yahoo/resolve";
 import { buildLeagueHistory } from "@/lib/yahoo/history";
-import { writeFile } from "node:fs/promises";
-import path from "node:path";
 
 async function main() {
   const input = process.argv[2];
@@ -31,9 +29,7 @@ async function main() {
       `  ${season.year} (${season.league_key}) ${season.standings.length} teams${mark}`,
     );
   }
-  const outPath = path.join(process.cwd(), "fixtures", `league-${leagueKey}.json`);
-  await writeFile(outPath, JSON.stringify(history, null, 2));
-  console.log(`Wrote ${outPath}`);
+  // Nothing is written to disk: our Yahoo API agreement forbids storing Yahoo data.
 }
 
 main().catch((err) => {

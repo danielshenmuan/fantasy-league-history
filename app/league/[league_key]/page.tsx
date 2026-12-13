@@ -27,7 +27,7 @@ function LoadingScreen({ step }: { step: Step }) {
       <div className="w-full max-w-sm space-y-8">
         <div className="space-y-2 text-center">
           <h2 className="title-2">Loading your league</h2>
-          <p className="callout text-ink-48">This takes about 30–60 seconds on first load.</p>
+          <p className="callout text-ink-48">This takes about 30–60 seconds.</p>
         </div>
         <ol className="space-y-4">
           {steps.map((s, idx) => {
@@ -72,7 +72,7 @@ export default function LeaguePage() {
     let cancelled = false;
 
     async function load() {
-      // Check sessionStorage first — instant if we visited before this session
+      // Reuse the league loaded earlier in this tab (memory only, never stored)
       const cached = getCachedHistory(league_key);
       if (cached) {
         setHistory(cached);
