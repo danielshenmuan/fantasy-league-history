@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
 import { Analytics } from "@vercel/analytics/next";
 import SiteNav from "@/app/components/SiteNav";
+import YahooAttribution from "@/app/components/YahooAttribution";
 import "./globals.css";
 
 // Apple platforms get SF Pro via the system stack; Inter is the off-Apple substitute.
-// Only the 400 / 600 / 700 weights are loaded: the weight ladder bans 500.
-const inter = Inter({
+// Inter (SIL Open Font License) is bundled as a local file: next/font/google fails on
+// Vercel's builder ("next/font/google queries have exactly one entry").
+// Latin subset, variable font; the weight ladder only uses 400 / 600 / 700.
+const inter = localFont({
+  src: "./fonts/inter-latin.woff2",
   variable: "--font-inter",
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
+  weight: "400 700",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -27,6 +31,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <SiteNav />
         {children}
+        <YahooAttribution />
         <Analytics />
       </body>
     </html>

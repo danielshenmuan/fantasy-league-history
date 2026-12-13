@@ -1,6 +1,7 @@
 /**
- * Flip to true once Yahoo approves our Fantasy API access (see FOUNDATION-FIXES F10).
- * While false, the site shows the "temporarily unavailable" notice instead of the league form
- * and the "Sign in with Yahoo" buttons.
+ * Yahoo approved our Fantasy API access (app JXCtdH0l, live 2026-12-12).
+ * Sign-in also needs YAHOO_CLIENT_ID, YAHOO_CLIENT_SECRET, YAHOO_REDIRECT_URI and
+ * SESSION_SECRET set on the server (.env.local locally, Vercel env in production).
+ * Set this back to false to show the "temporarily unavailable" notice instead.
  */
-export const YAHOO_SIGNIN_ENABLED = false;
+export const YAHOO_SIGNIN_ENABLED = true;

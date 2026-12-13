@@ -58,10 +58,10 @@ export default function ManagerPage() {
     let cancelled = false;
 
     async function load() {
-      // Try sessionStorage first — instant navigation from league page
+      // Reuse the league loaded in this tab — instant navigation from league page
       let data = getCachedHistory(league_key);
       if (!data) {
-        // Fetch if not cached (e.g. direct link)
+        // Otherwise read it live (e.g. direct link)
         const res = await fetch(`/api/leagues/${encodeURIComponent(league_key)}`);
         if (!res.ok) { if (!cancelled) setNotFound(true); return; }
         data = await res.json();
@@ -77,15 +77,29 @@ export default function ManagerPage() {
   }, [league_key, manager_guid]);
 
   useEffect(() => {
-    if (!league_key || !manager_guid) return;
+    if (!league_key || !manager_guid || !history) return;
     let cancelled = false;
+    // Send the manager's teams from the league we already loaded live; the server
+    // keeps no copy of Yahoo data to look them up from.
+    const teams = history.seasons
+      .map((s) => {
+        const team = s.standings.find((t) => t.manager_guid === manager_guid);
+        return team?.team_key
+          ? { league_key: s.league_key, team_key: team.team_key, year: s.year, team_name: team.team_name }
+          : null;
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null);
     setMvpLoading(true);
-    fetch(`/api/leagues/${encodeURIComponent(league_key)}/manager/${encodeURIComponent(manager_guid)}/stats`)
+    fetch(`/api/leagues/${encodeURIComponent(league_key)}/manager/${encodeURIComponent(manager_guid)}/stats`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ teams, stat_categories: history.stat_categories ?? [] }),
+    })
       .then((r) => r.ok ? r.json() : null)
       .then((data) => { if (!cancelled) { setMvp(data); setMvpLoading(false); } })
       .catch(() => { if (!cancelled) setMvpLoading(false); });
     return () => { cancelled = true; };
-  }, [league_key, manager_guid]);
+  }, [league_key, manager_guid, history]);
 
   if (notFound) {
     return (
