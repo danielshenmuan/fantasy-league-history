@@ -102,3 +102,27 @@ describe("finished seasons, playoffs and head-to-head", () => {
     expect([x.seasons_played, x.avg_finish, x.best_finish, x.championships]).toEqual([1, 3, 3, 0]);
   });
 });
+
+describe("linking hidden managers by logo and across a skipped season", () => {
+  const withLogo = (r: TeamSeason, logo: string | null): TeamSeason => ({ ...r, team_logo: logo });
+  test("a custom logo links a renamed team; stock logos never link", () => {
+    const s22 = season(2022, [
+      withLogo(row("a.t.1", "t.a.t.1", "Team One", 1), "https://yahoofantasysports-res.cloudinary.com/x/abc.jpg"),
+      withLogo(row("a.t.2", "t.a.t.2", "Old name", 2), "https://s.yimg.com/cv/apiv2/default/nba/nba_1.png"),
+    ]);
+    const s23 = season(2023, [
+      withLogo(row("b.t.1", "n.one", "Team One Renamed", 1), "https://yahoofantasysports-res.cloudinary.com/x/abc.jpg"),
+      withLogo(row("b.t.2", "n.other", "New name", 2), "https://s.yimg.com/cv/apiv2/default/nba/nba_1.png"),
+    ]);
+    linkByTeamName([s22, s23]);
+    expect(s22.standings.map((r) => r.manager_guid)).toEqual(["n.one", "t.a.t.2"]);
+  });
+
+  test("a manager who sat out a season still links by exact team name", () => {
+    const s22 = season(2022, [row("a.t.1", "t.a.t.1", "Same Name", 1)]);
+    const s23 = season(2023, [row("b.t.1", "n.x", "Someone", 1)]);
+    const s24 = season(2024, [row("c.t.1", "n.same", "Same Name", 1), row("c.t.2", "n.x", "Someone", 2)]);
+    linkByTeamName([s22, s23, s24]);
+    expect(s22.standings[0].manager_guid).toBe("n.same");
+  });
+});

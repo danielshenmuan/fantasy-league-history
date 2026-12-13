@@ -42,6 +42,8 @@ export type TeamSeason = {
   points_against: number;
   playoff_seed: number | null;
   playoff_result: PlayoffResult;
+  /** Custom team logo URL, used only to tell managers apart when Yahoo hides them. */
+  team_logo?: string | null;
 };
 
 export type Season = {
