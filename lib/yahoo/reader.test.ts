@@ -113,6 +113,8 @@ describe("parsers", () => {
     const [m] = parseScoreboard(misc);
     expect(m.week).toBe(8);
     expect(m.teams[0].stats).toEqual({ 12: 512, 19: 40, 5: 0.471 });
+    expect(m.teams[0].made_attempted).toEqual({ 9004003: { made: 373, attempted: 795 } });
+    expect(m.teams[1].made_attempted).toEqual({});
     expect(m.teams[1].stats[5]).toBeNull();
     expect(m.winners).toEqual([
       { stat_id: 12, winner_team_key: "466.l.1001.t.3", tied: false },

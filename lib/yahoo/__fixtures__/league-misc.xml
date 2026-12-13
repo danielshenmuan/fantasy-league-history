@@ -12,7 +12,7 @@
    <matchup><week>8</week><status>midevent</status>
     <stat_winners><stat_winner><stat_id>12</stat_id><winner_team_key>466.l.1001.t.3</winner_team_key></stat_winner><stat_winner><stat_id>19</stat_id><is_tied>1</is_tied></stat_winner></stat_winners>
     <teams count="2">
-     <team><team_key>466.l.1001.t.3</team_key><name>Test Team A</name><team_stats><stats><stat><stat_id>12</stat_id><value>512</value></stat><stat><stat_id>19</stat_id><value>40</value></stat><stat><stat_id>5</stat_id><value>.471</value></stat></stats></team_stats></team>
+     <team><team_key>466.l.1001.t.3</team_key><name>Test Team A</name><team_stats><stats><stat><stat_id>12</stat_id><value>512</value></stat><stat><stat_id>19</stat_id><value>40</value></stat><stat><stat_id>5</stat_id><value>.471</value></stat><stat><stat_id>9004003</stat_id><value>373/795</value></stat></stats></team_stats></team>
      <team><team_key>466.l.1001.t.4</team_key><name>Test Team B</name><team_stats><stats><stat><stat_id>12</stat_id><value>480</value></stat><stat><stat_id>19</stat_id><value>40</value></stat><stat><stat_id>5</stat_id><value>-</value></stat></stats></team_stats></team>
     </teams></matchup>
   </matchups></scoreboard>

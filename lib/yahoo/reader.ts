@@ -344,7 +344,14 @@ export async function readStandings(client: YahooClient, leagueKey: string): Pro
   return parseStandings(await client.get<AnyObj>(`/league/${assertLeagueKey(leagueKey)}/standings`));
 }
 
-export type MatchupTeam = { team_key: string; team_name: string; stats: Record<number, number | null> };
+export type MatchupTeam = {
+  team_key: string;
+  team_name: string;
+  /** Plain numeric stats by stat_id. Made/attempted pairs are left out (see `made_attempted`). */
+  stats: Record<number, number | null>;
+  /** Display-only "made/attempted" stats such as FGM/A (9004003) and FTM/A (9007006), e.g. "373/795". */
+  made_attempted: Record<number, { made: number; attempted: number }>;
+};
 export type Matchup = { week: number | null; status: string; teams: MatchupTeam[]; winners: { stat_id: number; winner_team_key: string | null; tied: boolean }[] };
 
 export function parseScoreboard(parsed: AnyObj): Matchup[] {
@@ -354,11 +361,15 @@ export function parseScoreboard(parsed: AnyObj): Matchup[] {
     status: str(m?.status),
     teams: arr(m?.teams?.team).map((t) => {
       const stats: Record<number, number | null> = {};
+      const made_attempted: Record<number, { made: number; attempted: number }> = {};
       for (const s of arr(t?.team_stats?.stats?.stat)) {
         const id = num(s?.stat_id);
-        if (id !== null) stats[id] = num(s?.value);
+        if (id === null) continue;
+        const pair = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(str(s?.value));
+        if (pair) made_attempted[id] = { made: Number(pair[1]), attempted: Number(pair[2]) };
+        else stats[id] = num(s?.value);
       }
-      return { team_key: str(t?.team_key), team_name: str(t?.name), stats };
+      return { team_key: str(t?.team_key), team_name: str(t?.name), stats, made_attempted };
     }),
     winners: arr(m?.stat_winners?.stat_winner).map((w) => ({
       stat_id: num(w?.stat_id) ?? 0,
