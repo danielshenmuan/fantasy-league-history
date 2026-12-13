@@ -49,6 +49,19 @@ nonce cookie guards the sign-in round trip. Server settings (never committed): `
 Production environment. The production callback is
 `https://fantasy-league-history-sable.vercel.app/api/auth/yahoo/callback`, also set on the Yahoo app page.
 
+### Plugin sign-in (the site swaps the code; Daniel chose this Dec 13)
+
+The Fantasy Analyst plugin reads Yahoo with each user's own token, but never holds our client secret:
+
+1. `GET /api/plugin/yahoo/start` sends the user to Yahoo (same app, same production callback,
+   `state=plugin.<nonce>` checked against a 10-minute cookie).
+2. The callback sees the `plugin.` state, creates **no** site session, and shows the one-time code with a
+   Copy button to paste into Claude.
+3. `POST /api/plugin/yahoo/token` `{ "code" }` and `POST /api/plugin/yahoo/refresh` `{ "refresh_token" }`
+   swap with Yahoo and return `{ access_token, refresh_token, expires_in }`. Yahoo's error status is passed
+   through (`invalid_grant` becomes 401). Nothing is stored, no bodies or tokens are logged, responses are
+   `no-store`, and each server instance allows 20 token / 60 refresh calls per IP per minute.
+
 ## Nightly player data (not Yahoo)
 
 The Team Health Check scores rosters with the analyst engine (pinned copy in `lib/engine`, see
