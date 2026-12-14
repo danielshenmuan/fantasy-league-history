@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { exchangeCode } from "@/lib/yahoo/client";
 import { setSession } from "@/lib/session";
 import { OAUTH_NONCE_COOKIE, OAUTH_NONCE_PATH, safeNext } from "@/lib/yahoo/oauth";
-import { PLUGIN_STATE_PREFIX, pluginCodePage } from "@/lib/yahoo/plugin-auth";
+import { PLUGIN_STATE_PREFIX, parsePluginState, pluginCodePage } from "@/lib/yahoo/plugin-auth";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -17,10 +17,11 @@ export async function GET(req: Request) {
     const expected = jar.get(OAUTH_NONCE_COOKIE)?.value;
     jar.set(OAUTH_NONCE_COOKIE, "", { path: OAUTH_NONCE_PATH, maxAge: 0 });
     if (error || !code) return pluginCodePage(null, "Yahoo didn't send a code. Please start again from Claude.");
-    if (!expected || stateRaw.slice(PLUGIN_STATE_PREFIX.length) !== expected) {
+    const ps = parsePluginState(stateRaw);
+    if (!expected || !ps || ps.nonce !== expected) {
       return pluginCodePage(null, "This sign-in link expired or was opened in a different browser. Please start again from Claude.");
     }
-    return pluginCodePage(code);
+    return pluginCodePage(code, undefined, ps.handoff);
   }
 
   let state: { league?: string; next?: string; nonce?: string } = {};
