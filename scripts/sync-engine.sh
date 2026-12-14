@@ -32,7 +32,7 @@ fi
 rm -rf "$DEST"
 mkdir -p "$DEST"
 cp "$SRC"/*.ts "$DEST"/
-rm -f "$DEST/cli.ts" # file and network I/O for the plugin's command line; the site loads the data itself
+rm -f "$DEST/cli.ts" "$DEST/rank-cli.ts" # command-line entry points with file and network I/O (plugin CLI, nba_api nightly ranking); the site loads the data itself
 
 VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)".*/\1/p' "$DEST/fantasyValue.ts")"
 cat > "$DEST/ENGINE.md" <<EOF

@@ -1,4 +1,7 @@
+import { leagueBaseline } from "./baseline";
+import { fantasyValueOf } from "./scoring";
 import { analyzeAny, type AnyAnalyzeOutput } from "./analyzeAny";
+import { draftHelp, type DraftInput } from "./draft";
 import { markStale } from "./stale";
 import { analyzeRoto, type RotoInput, type RotoOutput, type RotoStandingInput } from "./analyzeRoto";
 import { categoryCode, isStandardNine, parseCategories, parseWeights, untrackedScoring } from "./anycat";
@@ -209,8 +212,14 @@ export interface TradeInput extends MoveCommon {
   get?: PlayerRef[];
   /** The other team's roster: needed to search offers and to score their side. */
   other_roster?: PlayerRef[];
-  /** Search one-for-one offers with `other_roster` that help you without hurting them. */
+  /**
+   * Search offers with `other_roster` that help you without hurting them. Issue #120: with `give` and/or `get`, every offer gives
+   * at least one of `give` (sell a named player) and gets at least one of `get`; with a stated `punt`, offers are chosen and ranked
+   * by your kept categories.
+   */
   search?: boolean;
+  /** Issue #120, search: the most players a side may have (1 to 3, default 1: one-for-one). Packages are built from the best few players of each side. */
+  max_players?: number;
   /**
    * Issue #39. "season" (default when the data has a day-by-day schedule): headline numbers over the rest of the regular season,
    * with the next `horizon_weeks` beside them as `next_weeks`. "weeks": the next `horizon_weeks` only.
@@ -630,6 +639,8 @@ function leagueEnd(input: AnalyzeInput): AnalyzeInput {
 
 /** The entry point: the standard nine take the original path, any other category list goes to the any-category engine. */
 export function analyzeLeague(inputIn: AnalyzeInput, snapshotIn: Snapshot): AnalyzeOutput | AnyAnalyzeOutput | RotoOutput {
+  // ANA-11: a request with `draft` is draft help (no roster needed); its output is DraftHelpOutput.
+  if ((inputIn as { draft?: unknown }).draft) return draftHelp(inputIn as unknown as DraftInput, snapshotIn) as never;
   // Issue #79: give / get / add / drop as a name or {name}, everywhere.
   const input = leagueEnd(normalizeMoves(inputIn));
   check(input);
@@ -847,31 +858,16 @@ export function analyze(input: AnalyzeInput, snapshotIn: Snapshot): AnalyzeOutpu
   const reference = input.reference ?? snapshot.reference_season;
   const { teams, roster_spots } = input.league;
 
-  const poolOf = (season: string): PlayerSeason[] => {
-    const out: PlayerSeason[] = [];
-    for (const p of snapshot.players) {
-      const s = p.seasons.find((x) => x.season === season);
-      if (s && s.mpg > 0 && s.gp > 0) out.push({ player_id: p.id, name: p.name, gp: s.gp, mpg: s.mpg, averages: s.averages });
-    }
-    return out;
-  };
-  const pool = poolOf(reference);
-  if (pool.length < teams * roster_spots) throw new Error(`snapshot has only ${pool.length} players for ${reference}; need at least ${teams * roster_spots}`);
-  let baseline = buildBaseline(pool, teams * roster_spots);
-
-  // D1: blend in the season in progress, w = g / (g + 40). The baseline is the only thing blended; players are still
-  // valued from their history (a separate decision), so only the yardstick moves with the season.
-  const currentSeason = seasonLabel(startYear(reference) + 1);
-  const currentPool = poolOf(currentSeason);
-  const teamGames = input.team_games ?? currentPool.reduce((m, p) => Math.max(m, p.gp), 0);
-  const w = currentPool.length >= teams * roster_spots ? blendWeight(teamGames) : 0;
-  if (w > 0) baseline = blendBaselines(baseline, buildBaseline(currentPool, teams * roster_spots), w);
+  // The league baseline (M2 pool, D1 season blend) lives in baseline.ts so the nba_api rankings use the same one (issue #127).
+  const lb = leagueBaseline(snapshot, teams * roster_spots, reference, input.team_games);
+  const { pool, currentSeason, currentPool, teamGames, weightCurrent: w } = lb;
+  let baseline = lb.baseline;
   const blendInfo = { reference_season: reference, current_season: w > 0 ? currentSeason : null, team_games: w > 0 ? teamGames : 0, weight_current: w };
   const sim: SimPlayer[] = pool.map((p) => {
     const z = categoryZ(p.averages, baseline);
     const a = p.averages;
     return {
-      id: p.player_id, z, total: CATEGORIES.reduce((t, c) => t + z[c], 0),
+      id: p.player_id, z, total: fantasyValueOf(z), // Fantasy Value (issue #127)
       shots: { fgm: a.fgm ?? a.fga * a.fg_pct, fga: a.fga, ftm: a.ftm ?? a.fta * a.ft_pct, fta: a.fta },
     };
   });
@@ -1351,7 +1347,7 @@ function estimatePlayers(snapshot: Snapshot, reference: string, currentSeason: s
     const e = estimateForm(p, { reference, current: currentSeason, horizon, recent, seasonGames });
     if (!e.averages) continue;
     const z = categoryZ(e.averages, baseline);
-    out.set(p.id, { id: p.id, name: p.name, averages: e.averages, team: p.team, value: CATEGORIES.reduce((t, c) => t + z[c], 0), confidence: e.confidence, effectiveGames: e.effectiveGames, ...(e.basis ? { basis: e.basis } : {}) });
+    out.set(p.id, { id: p.id, name: p.name, averages: e.averages, team: p.team, value: fantasyValueOf(z), confidence: e.confidence, effectiveGames: e.effectiveGames, ...(e.basis ? { basis: e.basis } : {}) });
   }
   return out;
 }
@@ -1983,11 +1979,11 @@ const isLowConfidence = (e: Entry) => e.basis?.few_games === true;
  * Issue #52: the trade search's count of swaps scored and why the list is as long as it is, in plain words. Issue #106: with
  * `each`, in expected categories won; the swaps that gain too little, and the offers that cost the other team a little.
  */
-export function searchExplain(s: SearchStats, listed: number, top: number, each = false): string {
+export function searchExplain(s: SearchStats, listed: number, top: number, each = false, packages = false): string {
   const one = (k: number) => k === 1;
   const win = each ? "expected categories won" : "week win chance";
   const amount = (pts: number, cats: number) => (each ? `${cats} categories a week` : `${pts} point${pts === 1 ? "" : "s"}`);
-  const parts = [`${s.pairs} one-for-one swap${one(s.pairs) ? " was" : "s were"} scored${s.slotBlocked ? ` (${s.slotBlocked} left out because a required lineup slot would be empty)` : ""}.`];
+  const parts = [`${s.pairs} ${packages ? "" : "one-for-one "}swap${one(s.pairs) ? " was" : "s were"} scored${s.slotBlocked ? ` (${s.slotBlocked} left out because a required lineup slot would be empty)` : ""}.`];
   const small = s.tooSmall ?? 0, cost = s.costThem ?? 0;
   const both = `${s.helpBoth < top && s.helpBoth + cost < top ? "only " : ""}${s.helpBoth}`;
   const lower = cost ? `, and ${cost} lower${one(cost) ? "s" : ""} it by less than ${one(cost) ? "it raises" : "they raise"} yours (by at most ${amount(NEAR_MISS_POINTS, NEAR_MISS_CATEGORIES)}), so ${one(cost) ? "it is an offer" : "they are offers"} too` : "";
@@ -2044,6 +2040,9 @@ export const streamWording = (a: string[], st?: MoveSetup): string[] => (st && s
   .replace("An empty lineup spot is filled by a replacement-level player.", "An open roster or lineup spot is valued as a streaming spot: the average of the top 5 free agents, with 1.33 times a held player's games.")
   .replace("and open roster spots are filled with replacement-level players, as could be added from waivers.", "and an open roster spot is valued as a streaming spot (the average of the top 5 free agents, with 1.33 times a held player's games).")));
 
+/** Issue #120: a package's players as one line ("A + B"). */
+const nameList = (ps: Entry[]) => ps.map((p) => p.name).join(" + ");
+
 /** The trade evaluation or search for a prepared environment. */
 export function tradeWith(input: AnalyzeInput, snapshot: Snapshot, st: MoveSetup): TradeOutput {
   const t0 = input.trade!;
@@ -2092,7 +2091,20 @@ export function tradeWith(input: AnalyzeInput, snapshot: Snapshot, st: MoveSetup
     const shared = theirs.filter((p) => myAll.has(p.id));
     const top = t.top ?? 5;
     const stats = {} as SearchStats;
+    // Issue #120: players asked for on either side, as ids on the rosters (a name not on that roster stops the search with a question).
+    const pickIds = (list: PlayerRef[] | undefined, pool: Entry[], sfx: string): number[] | undefined => {
+      if (!list?.length) return undefined;
+      const got = resolveList(list, snapshot, st.estimated, names, sfx);
+      const ids = got.map((p) => p.id).filter((id) => pool.some((q) => q.id === id));
+      if (ids.length < list.length) throw new Error(`trade.search: every ${sfx.includes("give") ? "give" : "get"} player must be on ${sfx.includes("give") ? "your roster" : "trade.other_roster"} (${list.map((r) => (typeof r === "string" ? r : r.name)).join(", ")})`);
+      return ids;
+    };
+    const giveIds = pickIds(t.give, mine, " (give)"), getIds = pickIds(t.get, theirs, " (get)");
+    const maxPlayers = Math.max(1, Math.min(3, Math.floor(t.max_players ?? 1)));
+    // Issue #120: a stated punt is the user's own measure, so it chooses and ranks the offers; the overall change stays beside it.
+    const puntScore = eachPunt ? (x: Score) => keptScore(x, eachPunt) : punted ? (x: Score) => x.puntWeekWin ?? x.weekWin : undefined;
     const offers = searchTrades(mine, theirs.filter((p) => !myAll.has(p.id)), env, {
+      ...(puntScore ? { score: puntScore } : {}), ...(giveIds ? { give: giveIds } : {}), ...(getIds ? { get: getIds } : {}), maxPlayers,
       top, stats, nearMiss: each ? NEAR_MISS_CATEGORIES : NEAR_MISS_POINTS / 100,
       // Issue #106: an offer gains you a real amount; one that costs them a little, and less than it gains you, is an offer too.
       minGain: each ? MIN_GAIN_CATEGORIES : MIN_GAIN_POINTS / 100, fairCost: each ? NEAR_MISS_CATEGORIES : NEAR_MISS_POINTS / 100,
@@ -2102,34 +2114,37 @@ export function tradeWith(input: AnalyzeInput, snapshot: Snapshot, st: MoveSetup
     const searched: TradeOutput = {
       mode: "search", ...base,
       offers: offers.map((o) => {
-        const nm = st.season ? evaluateTrade(mine, [o.give], [o.get], nearEnv) : undefined, nt = st.season ? evaluateTrade(theirs, [o.get], [o.give], nearEnv) : undefined;
+        const nm = st.season ? evaluateTrade(mine, o.gives, o.gets, nearEnv) : undefined, nt = st.season ? evaluateTrade(theirs, o.gets, o.gives, nearEnv) : undefined;
         return {
-          give: o.give.name, get: o.get.name,
+          give: nameList(o.gives), get: nameList(o.gets),
           you: sideOf(o.mine, punted ?? eachPunt),
           other_team: sideOf(o.theirs),
           ...(nm && nt ? { next_weeks: { you: sideOf(nm, punted ?? eachPunt), other_team: sideOf(nt) } } : {}),
-          ...withVeto(vetoNote([look(o.give)], [look(o.get)], input.league.trade_review)),
+          ...withVeto(vetoNote(o.gives.map(look), o.gets.map(look), input.league.trade_review)),
           ...(() => {
-            const outs = [o.give, o.get].filter(assumedBack);
+            const outs = [...o.gives, ...o.gets].filter(assumedBack);
             if (!outs.length) return {};
             const L = outAMonth(outs, monthBack);
-            return { if_out_a_month: { players: outs.map((p) => p.name), you: sideOf(evaluateTrade(L(mine), L([o.give]), L([o.get]), env), punted ?? eachPunt), other_team: sideOf(evaluateTrade(L(theirs), L([o.get]), L([o.give]), env)) } };
+            return { if_out_a_month: { players: outs.map((p) => p.name), you: sideOf(evaluateTrade(L(mine), L(o.gives), L(o.gets), env), punted ?? eachPunt), other_team: sideOf(evaluateTrade(L(theirs), L(o.gets), L(o.gives), env)) } };
           })(),
-          ...(lowConfidence([o.get]).length ? { low_confidence: lowConfidence([o.get]) } : {}),
+          ...(lowConfidence(o.gets).length ? { low_confidence: lowConfidence(o.gets) } : {}),
         };
       }),
-      explain: searchExplain(stats, offers.length, top, Boolean(each)),
+      explain: searchExplain(stats, offers.length, top, Boolean(each), maxPlayers > 1),
       assumptions: [...streamWording(st.assumptions, st), ...horizonNote, ...slotNote, ...sharedNote, each
-        ? `Offers are one-for-one swaps that raise your expected categories won by at least ${MIN_GAIN_CATEGORIES} a week, and either do not lower the other team's or lower it by less than they raise yours (at most ${NEAR_MISS_CATEGORIES} a week; each offer's \`other_team\` says how much). They model the two rosters only: what the other owner actually values, and positions, are not modelled.`
-        : `Offers are one-for-one swaps that raise your weekly win chance by at least ${MIN_GAIN_POINTS} point, and either do not lower the other team's or lower it by less than they raise yours (at most ${NEAR_MISS_POINTS} points; each offer's \`other_team\` says how much). They model the two rosters only: what the other owner actually values, and positions, are not modelled.`, ...(punted ? [puntNote(punted)] : [])],
+        ? `Offers are ${maxPlayers > 1 ? `swaps of up to ${maxPlayers} players a side` : "one-for-one swaps"} that raise your expected categories won by at least ${MIN_GAIN_CATEGORIES} a week, and either do not lower the other team's or lower it by less than they raise yours (at most ${NEAR_MISS_CATEGORIES} a week; each offer's \`other_team\` says how much). They model the two rosters only: what the other owner actually values, and positions, are not modelled.`
+        : `Offers are ${maxPlayers > 1 ? `swaps of up to ${maxPlayers} players a side` : "one-for-one swaps"} that raise your weekly win chance by at least ${MIN_GAIN_POINTS} point, and either do not lower the other team's or lower it by less than they raise yours (at most ${NEAR_MISS_POINTS} points; each offer's \`other_team\` says how much). They model the two rosters only: what the other owner actually values, and positions, are not modelled.`, ...(punted ? [puntNote(punted)] : []),
+        ...(puntScore ? [`Issue #120: with your stated punt (${(eachPunt ?? punted)!.join(", ")}), offers are chosen and ranked by ${eachPunt ? "expected categories won over your kept categories" : "your week win chance with the punted categories counted as lost"} (\`${eachPunt ? "each_punt_fit" : "punt_fit"}\`); the overall change (every category) stays beside it.`] : []),
+        ...(giveIds || getIds ? [`Every offer ${[giveIds ? `gives at least one of ${t.give!.map((r) => (typeof r === "string" ? r : r.name)).join(", ")}` : "", getIds ? `gets at least one of ${t.get!.map((r) => (typeof r === "string" ? r : r.name)).join(", ")}` : ""].filter(Boolean).join(" and ")}.`] : []),
+        ...(maxPlayers > 1 ? [`Packages (up to ${maxPlayers} players a side) are built from the best few players of each side in the one-for-one pass${giveIds || getIds ? " and every player asked for" : ""}, so not every package is tried. When you get more players than you give, you will need to drop someone: that drop is not chosen or counted here.`] : [])],
     };
     const listApart = (o: (typeof stats.nearMisses)[number]) => {
-      const nm = st.season ? evaluateTrade(mine, [o.give], [o.get], nearEnv) : undefined, nt = st.season ? evaluateTrade(theirs, [o.get], [o.give], nearEnv) : undefined;
-      return { give: o.give.name, get: o.get.name, you: sideOf(o.mine, punted ?? eachPunt), other_team: sideOf(o.theirs), ...(nm && nt ? { next_weeks: { you: sideOf(nm, punted ?? eachPunt), other_team: sideOf(nt) } } : {}) };
+      const nm = st.season ? evaluateTrade(mine, o.gives, o.gets, nearEnv) : undefined, nt = st.season ? evaluateTrade(theirs, o.gets, o.gives, nearEnv) : undefined;
+      return { give: nameList(o.gives), get: nameList(o.gets), you: sideOf(o.mine, punted ?? eachPunt), other_team: sideOf(o.theirs), ...(nm && nt ? { next_weeks: { you: sideOf(nm, punted ?? eachPunt), other_team: sideOf(nt) } } : {}) };
     };
     if (stats.heldOut?.length) {
       // Issue #60: listed first, since they help both sides; the reason says why they are not offers.
-      searched.near_misses = stats.heldOut.map((o) => ({ ...listApart(o), reason: "low_confidence" as const, low_confidence: lowConfidence([o.get]) }));
+      searched.near_misses = stats.heldOut.map((o) => ({ ...listApart(o), reason: "low_confidence" as const, low_confidence: lowConfidence(o.gets) }));
       searched.assumptions.push("Swaps that would bring you a player with few games this season (fewer than 5; his value rests mostly on last season) are not offers: they are listed apart in `near_misses` with `reason` \"low_confidence\". Set `include_low_confidence` to list them as offers.");
     }
     if (stats.nearMisses.length) {
