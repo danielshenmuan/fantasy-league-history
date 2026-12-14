@@ -120,6 +120,8 @@ function esc(s: string): string {
 /**
  * The page the user lands on after signing in for the plugin: the code and a copy button. WEB-16: with a hand-off, the
  * browser then goes to the plugin on this computer by itself; the code stays on the page in case that does not happen.
+ * WEB-18: `location.assign`, not `replace`, so when the plugin is not listening (closed, or Claude not running) Back
+ * brings this page and its code back.
  */
 export function pluginCodePage(code: string | null, problem?: string, handoff?: Handoff | null): Response {
   const send = code && handoff ? loopbackUrl(handoff, code) : null;
@@ -127,10 +129,10 @@ export function pluginCodePage(code: string | null, problem?: string, handoff?: 
     "if(navigator.clipboard){navigator.clipboard.writeText(c.textContent).then(function(){b.textContent='Copied';},function(){sel();b.textContent='Selected: copy it';});}else{sel();b.textContent='Selected: copy it';}";
   const inner = code
     ? `<h1>Yahoo is connected</h1>
-${send ? `<p id="s"><b>Sending it to Claude on this computer…</b> If Claude doesn't pick it up, copy the code below and paste it into Claude instead.</p>` : `<p>Copy this code and paste it into Claude. It works once and expires in a few minutes.</p>`}
+${send ? `<p id="s"><b>Sending it to Claude on this computer…</b> If your browser then says it can't reach 127.0.0.1, press Back and copy the code below into Claude instead.</p>` : `<p>Copy this code and paste it into Claude. It works once and expires in a few minutes.</p>`}
 <div class="code"><code id="c">${esc(code)}</code><button onclick="${copyJs}">Copy code</button></div>
 <p class="small">The site keeps no copy of this code or of your Yahoo data. You can close this tab once Claude says Yahoo is connected.</p>${send ? `
-<script>setTimeout(function(){location.replace(${JSON.stringify(send).replace(/</g, "\\u003c")});},700);</script>` : ""}`
+<script>setTimeout(function(){location.assign(${JSON.stringify(send).replace(/</g, "\\u003c")});},700);</script>` : ""}`
     : `<h1>Yahoo sign-in didn't finish</h1><p>${esc(problem ?? "Please start again from Claude.")}</p>`;
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Connect Yahoo to Claude</title>
