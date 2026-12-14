@@ -19,6 +19,12 @@ The reader also has `readAllRosters`, `readPlayers`, `readStandings`, `readScore
 `readTransactions`, `readDraftResults` and `readGameWeeks` for upcoming pages and the plugin connector.
 The API has no news text, no expected return dates and no projections.
 
+### Managers across seasons
+
+Yahoo now sends the guid `--hidden--` for every manager, and older seasons hide the nickname too. League History keys a manager by the real guid when Yahoo sends one, else by Yahoo nickname, else by the team key for that season only (WEB-10). Two teams in one season never share a key. A season with hidden managers links a team to a known manager by its uploaded logo (Yahoo's stock logos never count), then by exact team name, nearest season first (WEB-12). These links are a best guess: a league owner can't yet confirm or split them (WEB-14).
+
+All-time numbers (leaderboard, trophy case, team page) count finished seasons only (Yahoo's `is_finished`). Head-to-head counts completed matchups only, playoffs included and consolation games left out, and a tie only when Yahoo says `is_tied`.
+
 ### Rules (Yahoo API agreement; plan approved by Daniel 2026-12-12)
 
 - **No storing or caching.** No server cache, no database, no `localStorage`/`sessionStorage`. Responses
