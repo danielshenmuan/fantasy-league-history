@@ -7,6 +7,36 @@
 import { NextResponse } from "next/server";
 
 export const PLUGIN_STATE_PREFIX = "plugin.";
+
+/**
+ * WEB-16: an optional hand-off back to the plugin on the user's own computer (the loopback pattern apps use for sign-in,
+ * RFC 8252). The plugin listens on 127.0.0.1:`port` and checks `n`, a random value only it knows. Never any other host.
+ */
+export type Handoff = { port: number; n: string };
+export function cleanHandoff(port: unknown, n: unknown): Handoff | null {
+  const p = typeof port === "string" && /^\d{4,5}$/.test(port) ? Number(port) : NaN;
+  if (!(p >= 1024 && p <= 65535)) return null;
+  if (typeof n !== "string" || !/^[A-Za-z0-9]{16,64}$/.test(n)) return null;
+  return { port: p, n };
+}
+/** The OAuth state for a plugin sign-in: `plugin.<cookie nonce>[.<port>.<n>]`. */
+export function pluginState(nonce: string, h: Handoff | null): string {
+  return `${PLUGIN_STATE_PREFIX}${nonce}${h ? `.${h.port}.${h.n}` : ""}`;
+}
+/** Reads a plugin state back; a hand-off part that does not check out is dropped (the code page still works). */
+export function parsePluginState(raw: string): { nonce: string; handoff: Handoff | null } | null {
+  if (!raw.startsWith(PLUGIN_STATE_PREFIX)) return null;
+  const [nonce, port, n, ...rest] = raw.slice(PLUGIN_STATE_PREFIX.length).split(".");
+  if (!nonce) return null;
+  return { nonce, handoff: rest.length === 0 && port !== undefined ? cleanHandoff(port, n) : null };
+}
+/** Where the browser hands the code to the plugin: always 127.0.0.1, never a host from the request. */
+export function loopbackUrl(h: Handoff, code: string): string {
+  const u = new URL(`http://127.0.0.1:${h.port}/yahoo/callback`);
+  u.searchParams.set("code", code);
+  u.searchParams.set("n", h.n);
+  return u.toString();
+}
 const YAHOO_TOKEN_URL = "https://api.login.yahoo.com/oauth2/get_token";
 
 export const NO_STORE = { "Cache-Control": "no-store" } as const;
@@ -87,19 +117,27 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-/** The page the user lands on after signing in for the plugin: the code, a copy button, nothing else. */
-export function pluginCodePage(code: string | null, problem?: string): Response {
+/**
+ * The page the user lands on after signing in for the plugin: the code and a copy button. WEB-16: with a hand-off, the
+ * browser then goes to the plugin on this computer by itself; the code stays on the page in case that does not happen.
+ */
+export function pluginCodePage(code: string | null, problem?: string, handoff?: Handoff | null): Response {
+  const send = code && handoff ? loopbackUrl(handoff, code) : null;
+  const copyJs = "var c=document.getElementById('c');var b=this;function sel(){var r=document.createRange();r.selectNodeContents(c);var s=getSelection();s.removeAllRanges();s.addRange(r);}" +
+    "if(navigator.clipboard){navigator.clipboard.writeText(c.textContent).then(function(){b.textContent='Copied';},function(){sel();b.textContent='Selected: copy it';});}else{sel();b.textContent='Selected: copy it';}";
   const inner = code
     ? `<h1>Yahoo is connected</h1>
-<p>Copy this code and paste it into Claude. It works once and expires in a few minutes.</p>
-<div class="code"><code id="c">${esc(code)}</code><button onclick="navigator.clipboard.writeText(document.getElementById('c').textContent).then(()=>{this.textContent='Copied'})">Copy</button></div>
-<p class="small">The site keeps no copy of this code or of your Yahoo data. You can close this tab after pasting.</p>`
+${send ? `<p id="s"><b>Sending it to Claude on this computer…</b> If Claude doesn't pick it up, copy the code below and paste it into Claude instead.</p>` : `<p>Copy this code and paste it into Claude. It works once and expires in a few minutes.</p>`}
+<div class="code"><code id="c">${esc(code)}</code><button onclick="${copyJs}">Copy code</button></div>
+<p class="small">The site keeps no copy of this code or of your Yahoo data. You can close this tab once Claude says Yahoo is connected.</p>${send ? `
+<script>setTimeout(function(){location.replace(${JSON.stringify(send).replace(/</g, "\\u003c")});},700);</script>` : ""}`
     : `<h1>Yahoo sign-in didn't finish</h1><p>${esc(problem ?? "Please start again from Claude.")}</p>`;
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Connect Yahoo to Claude</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1.5rem;color:#1d1d1f}
 h1{font-size:1.6rem}.code{display:flex;gap:.75rem;align-items:center;background:#f5f5f7;border-radius:14px;padding:1rem;margin:1.5rem 0}
-code{flex:1;font-size:1.1rem;word-break:break-all}button{background:#0066cc;color:#fff;border:0;border-radius:999px;padding:.5rem 1.1rem;font-weight:600;cursor:pointer}
+code{flex:1;font-size:1.1rem;word-break:break-all;user-select:all;-webkit-user-select:all}button{background:#0066cc;color:#fff;border:0;border-radius:999px;padding:.6rem 1.2rem;font-weight:600;font-size:1rem;cursor:pointer}
+@media (max-width:30rem){.code{flex-direction:column;align-items:stretch}button{padding:.9rem;font-size:1.1rem}}
 .small,footer{color:#7a7a7a;font-size:.85rem}footer{margin-top:3rem}a{color:#7a7a7a}</style></head>
 <body>${inner}<footer>Fantasy data provided by <a href="https://sports.yahoo.com/fantasy/" target="_blank" rel="noopener noreferrer">Yahoo Fantasy</a></footer></body></html>`;
   return new Response(html, {

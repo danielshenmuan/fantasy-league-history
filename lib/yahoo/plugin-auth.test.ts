@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanToken, pluginCodePage, rateLimited } from "./plugin-auth";
+import { cleanHandoff, cleanToken, loopbackUrl, parsePluginState, pluginCodePage, pluginState, rateLimited } from "./plugin-auth";
 
 describe("plugin sign-in helpers", () => {
   test("cleanToken accepts codes and tokens, rejects junk", () => {
@@ -25,5 +25,39 @@ describe("plugin sign-in helpers", () => {
     const req = new Request("http://x/", { headers: { "x-forwarded-for": "203.0.113.9" } });
     const results = Array.from({ length: 4 }, () => rateLimited(req, 3));
     expect(results).toEqual([false, false, false, true]);
+  });
+});
+
+describe("WEB-16 hand-off to the plugin on this computer", () => {
+  const n = "abcDEF0123456789xyz";
+  test("only a sane port and check value are accepted", () => {
+    expect(cleanHandoff("53682", n)).toEqual({ port: 53682, n });
+    expect(cleanHandoff("80", n)).toBeNull();
+    expect(cleanHandoff("70000", n)).toBeNull();
+    expect(cleanHandoff("53682", "short")).toBeNull();
+    expect(cleanHandoff("53682", "has.dot.in.it.xxxxxxx")).toBeNull();
+    expect(cleanHandoff(null, null)).toBeNull();
+  });
+  test("state round-trips; old states (no hand-off) still read", () => {
+    expect(parsePluginState(pluginState("nonce1", { port: 53682, n }))).toEqual({ nonce: "nonce1", handoff: { port: 53682, n } });
+    expect(parsePluginState(pluginState("nonce1", null))).toEqual({ nonce: "nonce1", handoff: null });
+    expect(parsePluginState("plugin.nonce1.99.x")).toEqual({ nonce: "nonce1", handoff: null });
+    expect(parsePluginState("other")).toBeNull();
+  });
+  test("the hand-off always goes to 127.0.0.1", () => {
+    const u = new URL(loopbackUrl({ port: 53682, n }, "co de&x"));
+    expect(u.hostname).toBe("127.0.0.1");
+    expect(u.port).toBe("53682");
+    expect(u.searchParams.get("code")).toBe("co de&x");
+    expect(u.searchParams.get("n")).toBe(n);
+  });
+  test("the code page sends the browser on, and keeps the code to paste", async () => {
+    const html = await pluginCodePage("abc123", undefined, { port: 53682, n }).text();
+    expect(html).toContain("Sending it to Claude on this computer");
+    expect(html).toContain("location.replace(\"http://127.0.0.1:53682/yahoo/callback?code=abc123&n=" + n + "\")");
+    expect(html).toContain("abc123</code>");
+    const plain = await pluginCodePage("abc123").text();
+    expect(plain).not.toContain("location.replace");
+    expect(plain).toContain("Copy this code and paste it into Claude");
   });
 });
