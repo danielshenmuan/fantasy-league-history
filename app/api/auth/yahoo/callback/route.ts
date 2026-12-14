@@ -16,10 +16,10 @@ export async function GET(req: Request) {
     const jar = await cookies();
     const expected = jar.get(OAUTH_NONCE_COOKIE)?.value;
     jar.set(OAUTH_NONCE_COOKIE, "", { path: OAUTH_NONCE_PATH, maxAge: 0 });
-    if (error || !code) return pluginCodePage(null, "Yahoo didn't send a code. Please start again from Claude.");
+    if (error || !code) return pluginCodePage(null, "Yahoo didn't send a code. Please start again from your AI chat.");
     const ps = parsePluginState(stateRaw);
     if (!expected || !ps || ps.nonce !== expected) {
-      return pluginCodePage(null, "This sign-in link expired or was opened in a different browser. Please start again from Claude.");
+      return pluginCodePage(null, "This sign-in link expired or was opened in a different browser. Please start again from your AI chat.");
     }
     return pluginCodePage(code, undefined, ps.handoff);
   }

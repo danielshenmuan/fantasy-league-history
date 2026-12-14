@@ -129,13 +129,13 @@ export function pluginCodePage(code: string | null, problem?: string, handoff?: 
     "if(navigator.clipboard){navigator.clipboard.writeText(c.textContent).then(function(){b.textContent='Copied';},function(){sel();b.textContent='Selected: copy it';});}else{sel();b.textContent='Selected: copy it';}";
   const inner = code
     ? `<h1>Yahoo is connected</h1>
-${send ? `<p id="s"><b>Sending it to Claude on this computer…</b> If your browser then says it can't reach 127.0.0.1, press Back and copy the code below into Claude instead.</p>` : `<p>Copy this code and paste it into Claude. It works once and expires in a few minutes.</p>`}
+${send ? `<p id="s"><b>Sending it back to your AI chat on this computer…</b> If your browser then says it can't reach 127.0.0.1, press Back, copy the code below and paste it into your AI chat instead.</p>` : `<p>Copy this code and paste it back into your AI chat. It works once and expires in a few minutes.</p>`}
 <div class="code"><code id="c">${esc(code)}</code><button onclick="${copyJs}">Copy code</button></div>
-<p class="small">The site keeps no copy of this code or of your Yahoo data. You can close this tab once Claude says Yahoo is connected.</p>${send ? `
+<p class="small">The site keeps no copy of this code or of your Yahoo data. You can close this tab once your AI chat says Yahoo is connected.</p>${send ? `
 <script>setTimeout(function(){location.assign(${JSON.stringify(send).replace(/</g, "\\u003c")});},700);</script>` : ""}`
-    : `<h1>Yahoo sign-in didn't finish</h1><p>${esc(problem ?? "Please start again from Claude.")}</p>`;
+    : `<h1>Yahoo sign-in didn't finish</h1><p>${esc(problem ?? "Please start again from your AI chat.")}</p>`;
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>Connect Yahoo to Claude</title>
+<meta name="robots" content="noindex"><title>Connect Yahoo to your AI chat</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1.5rem;color:#1d1d1f}
 h1{font-size:1.6rem}.code{display:flex;gap:.75rem;align-items:center;background:#f5f5f7;border-radius:14px;padding:1rem;margin:1.5rem 0}
 code{flex:1;font-size:1.1rem;word-break:break-all;user-select:all;-webkit-user-select:all}button{background:#0066cc;color:#fff;border:0;border-radius:999px;padding:.6rem 1.2rem;font-weight:600;font-size:1rem;cursor:pointer}

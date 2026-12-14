@@ -53,14 +53,17 @@ describe("WEB-16 hand-off to the plugin on this computer", () => {
   });
   test("the code page sends the browser on, and keeps the code to paste", async () => {
     const html = await pluginCodePage("abc123", undefined, { port: 53682, n }).text();
-    expect(html).toContain("Sending it to Claude on this computer");
+    expect(html).toContain("Sending it back to your AI chat on this computer");
     expect(html).toContain("location.assign(\"http://127.0.0.1:53682/yahoo/callback?code=abc123&n=" + n + "\")");
     // WEB-18: never replace, so Back brings the code back when the plugin is not listening.
     expect(html).not.toContain("location.replace");
-    expect(html).toContain("press Back and copy the code");
+    expect(html).toContain("press Back, copy the code below and paste it into your AI chat");
     expect(html).toContain("abc123</code>");
     const plain = await pluginCodePage("abc123").text();
     expect(plain).not.toContain("location.");
-    expect(plain).toContain("Copy this code and paste it into Claude");
+    // WEB-20: the plugin may run in any AI chat, so the pages never say Claude.
+    expect(html).not.toContain("Claude");
+    expect(plain).not.toContain("Claude");
+    expect(plain).toContain("Copy this code and paste it back into your AI chat");
   });
 });
