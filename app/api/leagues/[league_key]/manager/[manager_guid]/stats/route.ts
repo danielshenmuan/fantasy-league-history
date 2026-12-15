@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getYahooClient } from "@/lib/yahoo/session-client";
 import type { StatCategory } from "@/lib/types";
+import { FGM_A_ID, FTM_A_ID, madeAttempted, pickSeasonMvp, type MvpPlayer, type RawStats } from "@/lib/mvp";
 
 export const maxDuration = 60;
 
@@ -16,57 +17,25 @@ function num(v: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// ── Scoring category with weight ─────────────────────────────────────────────
-
-type ScoringCat = StatCategory & {
-  weight: number;
-  /** true when the value from Yahoo is already a percentage decimal (FG%, FT%) */
-  is_pct: boolean;
-  /** true when a higher value hurts (TO) — derived from sort_order === 0 */
-  negate: boolean;
-};
-
-/** Default hardcoded categories for when stat_categories is missing from cache */
-const DEFAULT_CATS: ScoringCat[] = [
-  { stat_id: 12, display_name: "PTS",   sort_order: 1, weight: 1.5, is_pct: false, negate: false },
-  { stat_id: 15, display_name: "REB",   sort_order: 1, weight: 1.0, is_pct: false, negate: false },
-  { stat_id: 16, display_name: "AST",   sort_order: 1, weight: 1.0, is_pct: false, negate: false },
-  { stat_id: 17, display_name: "STL",   sort_order: 1, weight: 1.0, is_pct: false, negate: false },
-  { stat_id: 18, display_name: "BLK",   sort_order: 1, weight: 1.0, is_pct: false, negate: false },
-  { stat_id: 10, display_name: "3PM",   sort_order: 1, weight: 1.0, is_pct: false, negate: false },
-  { stat_id: 19, display_name: "TO",    sort_order: 0, weight: 1.0, is_pct: false, negate: true  },
-  { stat_id: 11, display_name: "FG%",   sort_order: 1, weight: 0.5, is_pct: true,  negate: false },
-  { stat_id: 13, display_name: "FT%",   sort_order: 1, weight: 0.5, is_pct: true,  negate: false },
-];
-
-// Hardcoded "helper" stat IDs needed for percentage computation
-// regardless of whether they appear as scoring cats.
-const FGM_ID = 6;
-const FGA_ID = 7;
-const FTM_ID = 8;
-const FTA_ID = 9;
-
-function isPct(displayName: string): boolean {
-  return displayName.includes("%");
-}
-
-function toCats(raw: StatCategory[]): ScoringCat[] {
-  if (!raw || raw.length === 0) return DEFAULT_CATS;
-  return raw.map((s) => ({
-    ...s,
-    negate: s.sort_order === 0,
-    is_pct: isPct(s.display_name),
-    weight: (() => {
-      const n = s.display_name.toUpperCase();
-      if (n === "PTS" || n === "POINTS") return 1.5;
-      if (isPct(s.display_name)) return 0.5;
-      return 1.0;
-    })(),
-  }));
-}
-
 // Only fetch MVP data for seasons from 2022 onwards
 const SEASON_CUTOFF = 2022;
+
+/** The standard nine, for when the page sends no categories. */
+const DEFAULT_CATS: StatCategory[] = [
+  { stat_id: 12, display_name: "PTS", sort_order: 1 },
+  { stat_id: 15, display_name: "REB", sort_order: 1 },
+  { stat_id: 16, display_name: "AST", sort_order: 1 },
+  { stat_id: 17, display_name: "ST", sort_order: 1 },
+  { stat_id: 18, display_name: "BLK", sort_order: 1 },
+  { stat_id: 10, display_name: "3PTM", sort_order: 1 },
+  { stat_id: 19, display_name: "TO", sort_order: 0 },
+  { stat_id: 5, display_name: "FG%", sort_order: 1 },
+  { stat_id: 8, display_name: "FT%", sort_order: 1 },
+];
+
+/** Yahoo returns at most 25 players a page; 16 pages covers any league's rostered players (16 teams x 25 spots). */
+const PAGE = 25;
+const MAX_PAGES = 16;
 
 // ── Player list extraction ───────────────────────────────────────────────────
 
@@ -96,11 +65,13 @@ function extractPlayers(node: AnyObj): AnyObj[] {
   return [];
 }
 
-function getStats(player: AnyObj): Record<number, number> {
-  const result: Record<number, number> = {};
+/** Yahoo's stat values by stat_id, kept as sent ("373/795" for made/attempted, "-" for none). */
+function getStats(player: AnyObj): RawStats {
+  const result: RawStats = {};
   const node = player?.player_stats;
   for (const s of arr(node?.stats?.stat)) {
-    result[num(s.stat_id)] = num(s.value);
+    const v = s?.value;
+    result[num(s.stat_id)] = typeof v === "number" ? v : String(v ?? "");
   }
   return result;
 }
@@ -150,115 +121,21 @@ export type SeasonMVP = {
   team_name: string;
   player_name: string;
   player_image_url: string | null;
-  z_score: number;
+  /** Cumulative Fantasy Value: the engine's Fantasy Value of the player's season totals (lib/mvp.ts), 1 decimal. */
+  fantasy_value: number;
   player_stats: PlayerStats;
-  /** true when league-wide player data was unavailable and z-score is vs. roster only */
+  /** true when league-wide player data was unavailable and the yardstick is the team's roster only */
   intra_team?: boolean;
+  /** Scored FG%/FT% that counted as 0 because Yahoo sent no made/attempted numbers. */
+  shooting_missing?: string[];
+  /** Scored categories outside the nine, not part of Fantasy Value. */
+  not_counted?: string[];
 };
 
 export type MVPResponse = {
   by_year: SeasonMVP[];
   all_time: SeasonMVP | null;
 };
-
-// ── Z-score computation ──────────────────────────────────────────────────────
-
-type PlayerData = { name: string; player_key: string; image_url: string | null; stats: Record<number, number> };
-
-type ZScoreResult = {
-  player_name: string;
-  player_key: string;
-  player_image_url: string | null;
-  z_score: number;
-  raw_stats: Record<number, number>;
-};
-
-function computeZScore(
-  teamPlayers: PlayerData[],
-  leaguePlayers: PlayerData[],
-  cats: ScoringCat[],
-): ZScoreResult | null {
-  const baseline = leaguePlayers.length > 0 ? leaguePlayers : teamPlayers;
-
-  function distOf(values: number[]) {
-    if (values.length === 0) return { mean: 0, std: 1 };
-    const mean = values.reduce((a, b) => a + b, 0) / values.length;
-    const variance = values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length;
-    return { mean, std: Math.sqrt(variance) || 1 };
-  }
-
-  // Pre-compute distributions per category
-  type CatDist = { cat: ScoringCat; mean: number; std: number; meanAttempts: number };
-  const catDists: CatDist[] = cats.map((cat) => {
-    if (cat.is_pct) {
-      // For percentage cats: compute per-player percentage from made/attempted
-      // We need companion stat IDs (FGM/FGA or FTM/FTA).
-      // Detect by display_name since stat_id for % may vary across leagues.
-      const isFg = cat.display_name.toUpperCase().includes("FG");
-      const madeId = isFg ? FGM_ID : FTM_ID;
-      const attId  = isFg ? FGA_ID : FTA_ID;
-      const pcts = baseline.map((p) =>
-        (p.stats[attId] ?? 0) > 0 ? (p.stats[madeId] ?? 0) / (p.stats[attId] ?? 0) : 0,
-      );
-      const attVals = baseline.map((p) => p.stats[attId] ?? 0);
-      const meanAttempts = attVals.length > 0
-        ? attVals.reduce((a, b) => a + b, 0) / attVals.length
-        : 1;
-      const dist = distOf(pcts);
-      return { cat, ...dist, meanAttempts };
-    } else {
-      const vals = baseline.map((p) => p.stats[cat.stat_id] ?? 0);
-      return { cat, ...distOf(vals), meanAttempts: 0 };
-    }
-  });
-
-  let bestName = "";
-  let bestPlayerKey = "";
-  let bestImageUrl: string | null = null;
-  let bestScore = -Infinity;
-  let bestRawStats: Record<number, number> = {};
-
-  for (const { name, player_key, image_url, stats } of teamPlayers) {
-    if (!name) continue;
-
-    let score = 0;
-    for (const { cat, mean, std, meanAttempts } of catDists) {
-      let z: number;
-      if (cat.is_pct) {
-        const isFg = cat.display_name.toUpperCase().includes("FG");
-        const madeId = isFg ? FGM_ID : FTM_ID;
-        const attId  = isFg ? FGA_ID : FTA_ID;
-        const att = stats[attId] ?? 0;
-        const playerPct = att > 0 ? (stats[madeId] ?? 0) / att : 0;
-        z = std > 0 && meanAttempts > 0
-          ? ((playerPct - mean) / std) * (att / meanAttempts)
-          : 0;
-      } else {
-        z = ((stats[cat.stat_id] ?? 0) - mean) / std;
-        if (cat.negate) z = -z;
-      }
-      score += z * cat.weight;
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestName = name;
-      bestPlayerKey = player_key;
-      bestImageUrl = image_url;
-      bestRawStats = stats;
-    }
-  }
-
-  if (!bestName) return null;
-
-  return {
-    player_name: bestName,
-    player_key: bestPlayerKey,
-    player_image_url: bestImageUrl,
-    z_score: Math.round(bestScore * 10) / 10,
-    raw_stats: bestRawStats,
-  };
-}
 
 // ── GP lookup ────────────────────────────────────────────────────────────────
 
@@ -282,7 +159,7 @@ async function fetchPlayerGP(
 // Maps dynamic category stat_ids onto the fixed PlayerStats display fields.
 // We match by display_name (case-insensitive) rather than hardcoded stat_id.
 
-function findStatId(cats: ScoringCat[], ...names: string[]): number | null {
+function findStatId(cats: StatCategory[], ...names: string[]): number | null {
   for (const name of names) {
     const n = name.toUpperCase();
     const cat = cats.find((c) => c.display_name.toUpperCase() === n);
@@ -292,23 +169,21 @@ function findStatId(cats: ScoringCat[], ...names: string[]): number | null {
 }
 
 function buildPlayerStats(
-  raw: Record<number, number>,
+  raw: RawStats,
   gp: number,
-  cats: ScoringCat[],
+  cats: StatCategory[],
 ): PlayerStats {
   const gpDiv = gp > 1 ? gp : 1;
   const pg = (id: number | null) =>
-    id != null ? Math.round((raw[id] ?? 0) / gpDiv * 10) / 10 : 0;
+    id != null ? Math.round(num(raw[id]) / gpDiv * 10) / 10 : 0;
 
-  // FG%/FT%: always compute from made/attempted counts (more reliable than direct % stat_ids)
-  const fgPct = (() => {
-    const m = raw[FGM_ID] ?? 0, a = raw[FGA_ID] ?? 0;
-    return m > 0 && a >= m ? Math.round(m / a * 1000) / 10 : null;
-  })();
-  const ftPct = (() => {
-    const m = raw[FTM_ID] ?? 0, a = raw[FTA_ID] ?? 0;
-    return m > 0 && a >= m ? Math.round(m / a * 1000) / 10 : null;
-  })();
+  // FG%/FT%: Yahoo's made/attempted totals ("373/795"), so the percentage is exact.
+  const pct = (id: number) => {
+    const ma = madeAttempted(raw[id]);
+    return ma && ma.att > 0 ? Math.round(ma.made / ma.att * 1000) / 10 : null;
+  };
+  const fgPct = pct(FGM_A_ID);
+  const ftPct = pct(FTM_A_ID);
 
   return {
     gp,
@@ -326,53 +201,70 @@ function buildPlayerStats(
 
 // ── Per-season fetch ─────────────────────────────────────────────────────────
 
+function toMvpPlayers(ps: AnyObj[]): MvpPlayer[] {
+  return ps.map((p) => ({
+    name: getName(p),
+    player_key: getPlayerKey(p),
+    image_url: getImageUrl(p),
+    stats: getStats(p),
+  }));
+}
+
+/** Every rostered player in the league with Yahoo's season stats, page by page (Yahoo sends 25 at a time). */
+async function fetchRosteredPlayers(
+  client: NonNullable<Awaited<ReturnType<typeof getYahooClient>>>,
+  league_key: string,
+): Promise<AnyObj[]> {
+  const all: AnyObj[] = [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const parsed = await client.get<AnyObj>(
+      `/league/${league_key}/players;status=T;start=${page * PAGE};count=${PAGE};out=stats`,
+    );
+    const got = extractPlayers((parsed?.fantasy_content?.league as AnyObj)?.players ?? {});
+    all.push(...got);
+    if (got.length < PAGE) break;
+  }
+  return all;
+}
+
 async function fetchSeasonMVP(
   client: Awaited<ReturnType<typeof getYahooClient>>,
   league_key: string,
   team_key: string,
   year: number,
   team_name: string,
-  cats: ScoringCat[],
+  cats: StatCategory[],
 ): Promise<SeasonMVP | null> {
   if (!client || !team_key) return null;
   try {
-    const [teamParsed, leagueParsed] = await Promise.all([
+    const [teamParsed, leaguePlayers] = await Promise.all([
       client.get<AnyObj>(`/team/${team_key}/players;out=stats`),
-      client.get<AnyObj>(`/league/${league_key}/players;status=T;count=200;out=stats`),
+      fetchRosteredPlayers(client, league_key).catch(() => [] as AnyObj[]),
     ]);
 
     const teamPlayers = extractPlayers(
       (teamParsed?.fantasy_content?.team as AnyObj)?.players ?? {},
     );
-    const leaguePlayers = extractPlayers(
-      (leagueParsed?.fantasy_content?.league as AnyObj)?.players ?? {},
-    );
 
-    const toData = (ps: AnyObj[]): PlayerData[] =>
-      ps.map((p) => ({
-        name: getName(p),
-        player_key: getPlayerKey(p),
-        image_url: getImageUrl(p),
-        stats: getStats(p),
-      }));
-
-    const teamData = toData(teamPlayers);
-    const leagueData = toData(leaguePlayers);
+    const teamData = toMvpPlayers(teamPlayers);
+    const leagueData = toMvpPlayers(leaguePlayers);
     const intra_team = leagueData.length === 0;
 
-    const result = computeZScore(teamData, leagueData, cats);
-    if (!result) return null;
+    const pick = pickSeasonMvp(teamData, leagueData, cats);
+    if (!pick) return null;
 
-    const gp = await fetchPlayerGP(client, result.player_key);
+    const gp = await fetchPlayerGP(client, pick.player.player_key);
 
     return {
       year,
       team_name,
-      player_name: result.player_name,
-      player_image_url: result.player_image_url,
-      z_score: result.z_score,
-      player_stats: buildPlayerStats(result.raw_stats, gp, cats),
+      player_name: pick.player.name,
+      player_image_url: pick.player.image_url,
+      fantasy_value: Math.round(pick.fantasy_value * 10) / 10 + 0,
+      player_stats: buildPlayerStats(pick.player.stats, gp, cats),
       ...(intra_team ? { intra_team: true } : {}),
+      ...(pick.shooting_missing.length ? { shooting_missing: pick.shooting_missing } : {}),
+      ...(pick.not_counted.length ? { not_counted: pick.not_counted } : {}),
     };
   } catch {
     return null;
@@ -433,7 +325,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "no_yahoo_client" }, { status: 503 });
   }
 
-  const cats = toCats(parsed.cats);
+  // Without the league's categories, assume the standard nine (Yahoo's stat ids).
+  const cats = parsed.cats.length > 0 ? parsed.cats : DEFAULT_CATS;
 
   const teamEntries = parsed.teams
     .filter((e) => e.year >= SEASON_CUTOFF)
@@ -451,7 +344,7 @@ export async function POST(req: Request) {
 
   const by_year = results.filter((r): r is SeasonMVP => r !== null);
   const all_time = by_year.reduce<SeasonMVP | null>((best, cur) => {
-    if (!best || cur.z_score > best.z_score) return cur;
+    if (!best || cur.fantasy_value > best.fantasy_value) return cur;
     return best;
   }, null);
 
