@@ -226,7 +226,7 @@ export default function ManagerPage() {
                     <div>
                       <div className="headline text-ink">{mvp.all_time.player_name}</div>
                       <div className="text-sm text-ink-80">
-                        Fantasy Value {mvp.all_time.fantasy_value > 0 ? "+" : ""}{mvp.all_time.fantasy_value} · {mvp.all_time.year} · {mvp.all_time.team_name}
+                        Fantasy Ranking {mvp.all_time.fantasy_ranking > 0 ? "+" : ""}{mvp.all_time.fantasy_ranking} · {mvp.all_time.year} · {mvp.all_time.team_name}
                       </div>
                       <StatLine s={mvp.all_time.player_stats} inline />
                     </div>
@@ -240,7 +240,7 @@ export default function ManagerPage() {
                       <th className="pb-2 pr-4">Season</th>
                       <th className="pb-2 pr-4">Team</th>
                       <th className="pb-2 pr-4">MVP Player</th>
-                      <th className="pb-2 text-right">Fantasy Value</th>
+                      <th className="pb-2 text-right">Fantasy Ranking</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -264,7 +264,8 @@ export default function ManagerPage() {
                           </div>
                         </td>
                         <td className="py-2 text-right tabular-nums text-ink-80 align-top">
-                          <div>{row.fantasy_value > 0 ? "+" : ""}{row.fantasy_value}</div>
+                          <div>{row.fantasy_ranking > 0 ? "+" : ""}{row.fantasy_ranking}</div>
+                          <div className="text-[10px] text-ink-48">drops {row.dropped}</div>
                           {row.intra_team && (
                             <div className="text-[10px] text-ink-48">vs. roster</div>
                           )}
@@ -279,9 +280,10 @@ export default function ManagerPage() {
               </div>
               <p className="text-xs text-ink-48 pt-1">
                 Showing seasons from 2022 onwards · Stats shown as per-game averages ·
-                MVP = the roster player with the most Fantasy Value over the whole season: the Fantasy Analyst&apos;s
-                Fantasy Value on the player&apos;s season totals, measured against every rostered player in the league
-                that season (PTS, REB, AST 1.0; 3PM, BLK 0.9; STL, FG%, FT%, TO 0.7; FG% and FT% weighted by attempts).
+                MVP = the roster player with the best Fantasy Ranking over the whole season: the Fantasy Analyst&apos;s
+                Fantasy Ranking on the player&apos;s season totals, measured against every rostered player in the league
+                that season. Category z-scores above 1 are squashed (1 + ln z), weighted (PTS, REB, AST 1.0; 3PM, BLK 0.9;
+                STL, FG%, FT%, TO 0.7; FG% and FT% weighted by attempts), then the player&apos;s worst category is dropped.
                 {(() => {
                   const extra = [...new Set(mvp.by_year.flatMap((r) => r.not_counted ?? []))];
                   return extra.length > 0 ? ` Not counted: ${extra.join(", ")}.` : "";

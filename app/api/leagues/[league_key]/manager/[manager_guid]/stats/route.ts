@@ -121,14 +121,16 @@ export type SeasonMVP = {
   team_name: string;
   player_name: string;
   player_image_url: string | null;
-  /** Cumulative Fantasy Value: the engine's Fantasy Value of the player's season totals (lib/mvp.ts), 1 decimal. */
-  fantasy_value: number;
+  /** Season-total Fantasy Ranking: the engine's Fantasy Ranking of the player's season totals (lib/mvp.ts), 1 decimal. */
+  fantasy_ranking: number;
+  /** The category Minus 1 dropped (e.g. "FT%"). */
+  dropped: string;
   player_stats: PlayerStats;
   /** true when league-wide player data was unavailable and the yardstick is the team's roster only */
   intra_team?: boolean;
   /** Scored FG%/FT% that counted as 0 because Yahoo sent no made/attempted numbers. */
   shooting_missing?: string[];
-  /** Scored categories outside the nine, not part of Fantasy Value. */
+  /** Scored categories outside the nine, not part of Fantasy Ranking. */
   not_counted?: string[];
 };
 
@@ -260,7 +262,8 @@ async function fetchSeasonMVP(
       team_name,
       player_name: pick.player.name,
       player_image_url: pick.player.image_url,
-      fantasy_value: Math.round(pick.fantasy_value * 10) / 10 + 0,
+      fantasy_ranking: Math.round(pick.fantasy_ranking * 10) / 10 + 0,
+      dropped: pick.dropped,
       player_stats: buildPlayerStats(pick.player.stats, gp, cats),
       ...(intra_team ? { intra_team: true } : {}),
       ...(pick.shooting_missing.length ? { shooting_missing: pick.shooting_missing } : {}),
@@ -344,7 +347,7 @@ export async function POST(req: Request) {
 
   const by_year = results.filter((r): r is SeasonMVP => r !== null);
   const all_time = by_year.reduce<SeasonMVP | null>((best, cur) => {
-    if (!best || cur.fantasy_value > best.fantasy_value) return cur;
+    if (!best || cur.fantasy_ranking > best.fantasy_ranking) return cur;
     return best;
   }, null);
 

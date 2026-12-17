@@ -1,15 +1,21 @@
-import { buildBaseline, categoryZ, fantasyValueOf, type Category, type PlayerSeason, type SeasonAverages } from "@/lib/engine";
+import {
+  buildBaseline, categoryZ, contributions, fantasyValueOf, minusOne, squashZ,
+  type Category, type PlayerSeason, type SeasonAverages,
+} from "@/lib/engine";
 
 /**
- * Season MVP (WEB-23): the roster player with the highest CUMULATIVE Fantasy Value over a season.
+ * Season MVP (WEB-25): the roster player with the highest season-total Fantasy Ranking (FR).
  *
- * Cumulative = the engine's Fantasy Value of the player's season totals, the same method as the engine's "total"
- * ranking lists (lib/engine/rank.ts): category z-scores against a yardstick built from every player in the pool's
- * season totals (buildBaseline over the whole pool), then the fixed FV_WEIGHTS. All numbers are Yahoo's own season
- * stats for that league; nothing is estimated. The pool is every player rostered in the league (Yahoo status=T).
+ * FR is the engine's method (docs/scoring-formulas.md in the analyst repo, lib/engine/scoring.ts fantasyRankingOf):
+ * category z-scores, each z above 1 squashed to 1 + ln(z), then the fixed FV_WEIGHTS, then Minus 1 (drop the worst
+ * weighted category). The z-scores are the engine's "total" list method (lib/engine/rank.ts): season totals against a
+ * yardstick built from every player in the pool's season totals (buildBaseline over the whole pool). All numbers are
+ * Yahoo's own season stats for that league; nothing is estimated. The pool is every player rostered in the league
+ * (Yahoo status=T).
  *
- * Only the nine standard categories count (the engine's Fantasy Value). A category the league does not score has no
- * Yahoo numbers, so it adds 0 for everyone; categories outside the nine are reported in `not_counted`.
+ * Only the nine standard categories count. A category the league does not score has no Yahoo numbers and is left out
+ * of FR entirely (it cannot be the dropped category); categories outside the nine are reported in `not_counted`.
+ * Fantasy Value (unsquashed, nothing dropped) is reported alongside for reference.
  */
 
 /** Yahoo's display-only made/attempted stats ("373/795"). */
@@ -99,7 +105,11 @@ export function seasonTotals(stats: RawStats, map: Mapping): { totals: SeasonAve
 
 export type MvpPick = {
   player: MvpPlayer;
-  /** Cumulative Fantasy Value, unrounded. */
+  /** Season-total Fantasy Ranking (what the MVP is picked by), unrounded. */
+  fantasy_ranking: number;
+  /** The category Minus 1 dropped for this player. */
+  dropped: Category;
+  /** Season-total Fantasy Value (raw z x weights, nothing dropped), unrounded; for reference only. */
   fantasy_value: number;
   /** Scored percentages left at 0 because Yahoo sent no made/attempted for some player. */
   shooting_missing: ("FG%" | "FT%")[];
@@ -109,13 +119,26 @@ export type MvpPick = {
 };
 
 /**
- * The team player with the highest cumulative Fantasy Value. `pool` is every rostered player in the league that season
- * (the yardstick); when it is empty the team's own players are the yardstick.
+ * Fantasy Ranking from category z-scores over the categories the league scores: the engine's squash, weights and
+ * Minus 1. With all nine scored this is exactly the engine's fantasyRankingOf.
+ */
+export function rankingOf(rawZ: Record<Category, number>, scored: Category[]): { score: number; dropped: Category } {
+  const z = Object.fromEntries(Object.entries(rawZ).map(([c, v]) => [c, squashZ(v)])) as Record<Category, number>;
+  const k = contributions(z);
+  let dropped = scored[0]!;
+  for (const c of scored) if (k[c] < k[dropped]) dropped = c;
+  return { score: minusOne(scored.map((c) => k[c])), dropped };
+}
+
+/**
+ * The team player with the highest season-total Fantasy Ranking. `pool` is every rostered player in the league that
+ * season (the yardstick); when it is empty the team's own players are the yardstick.
  */
 export function pickSeasonMvp(team: MvpPlayer[], pool: MvpPlayer[], cats: YahooCat[]): MvpPick | null {
   const map = mapCategories(cats);
+  const scored = Object.keys(map.ids) as Category[];
   const named = team.filter((p) => p.name);
-  if (named.length === 0) return null;
+  if (named.length === 0 || scored.length === 0) return null;
   const base = pool.length > 0 ? pool : named;
   const missing = new Set<"FG%" | "FT%">();
   const asSeason = (p: MvpPlayer, i: number): PlayerSeason => {
@@ -127,9 +150,13 @@ export function pickSeasonMvp(team: MvpPlayer[], pool: MvpPlayer[], cats: YahooC
   const baseline = buildBaseline(base.map(asSeason), base.length);
   let best: MvpPick | null = null;
   for (const p of named) {
-    const fv = fantasyValueOf(categoryZ(seasonTotals(p.stats, map).totals, baseline));
-    if (!best || fv > best.fantasy_value) {
-      best = { player: p, fantasy_value: fv, shooting_missing: [], not_counted: map.notCounted, pool_size: base.length };
+    const z = categoryZ(seasonTotals(p.stats, map).totals, baseline);
+    const fr = rankingOf(z, scored);
+    if (!best || fr.score > best.fantasy_ranking) {
+      best = {
+        player: p, fantasy_ranking: fr.score, dropped: fr.dropped, fantasy_value: fantasyValueOf(z),
+        shooting_missing: [], not_counted: map.notCounted, pool_size: base.length,
+      };
     }
   }
   if (best) best.shooting_missing = [...missing].sort();

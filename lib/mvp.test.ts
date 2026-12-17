@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { buildBaseline, categoryZ, fantasyValueOf, totalsOf } from "@/lib/engine";
-import { FGM_A_ID, FTM_A_ID, madeAttempted, mapCategories, pickSeasonMvp, seasonTotals, type MvpPlayer, type YahooCat } from "./mvp";
+import { buildBaseline, categoryZ, fantasyRankingOf, fantasyValueOf, totalsOf } from "@/lib/engine";
+import { FGM_A_ID, FTM_A_ID, madeAttempted, mapCategories, pickSeasonMvp, rankingOf, seasonTotals, type MvpPlayer, type YahooCat } from "./mvp";
 
 const NINE: YahooCat[] = [
   { stat_id: 5, display_name: "FG%" }, { stat_id: 8, display_name: "FT%" }, { stat_id: 10, display_name: "3PTM" },
@@ -47,18 +47,50 @@ describe("mapCategories", () => {
   });
 });
 
-describe("pickSeasonMvp (WEB-23: cumulative Fantasy Value)", () => {
-  test("is the engine's Fantasy Value of season totals against the whole pool's totals", () => {
+describe("pickSeasonMvp (WEB-25: season-total Fantasy Ranking)", () => {
+  const map = mapCategories(NINE);
+  const seasons = pool.map((p, i) => ({ player_id: i, name: p.name, gp: 1, mpg: 1, averages: seasonTotals(p.stats, map).totals }));
+  const b = buildBaseline(seasons, seasons.length);
+  const zs = seasons.map((s) => categoryZ(s.averages, b));
+
+  test("is the engine's Fantasy Ranking of season totals against the whole pool's totals", () => {
     const pick = pickSeasonMvp(pool, pool, NINE)!;
     // Same numbers built by hand with the engine's total-list method (rank.ts totalsOf + buildBaseline over all).
-    const map = mapCategories(NINE);
-    const seasons = pool.map((p, i) => ({ player_id: i, name: p.name, gp: 1, mpg: 1, averages: seasonTotals(p.stats, map).totals }));
-    const b = buildBaseline(seasons, seasons.length);
-    const fvs = seasons.map((s) => fantasyValueOf(categoryZ(s.averages, b)));
-    expect(pick.fantasy_value).toBeCloseTo(Math.max(...fvs), 10);
-    expect(pick.player.name).toBe(pool[fvs.indexOf(Math.max(...fvs))]!.name);
+    const frs = zs.map((z) => fantasyRankingOf(z));
+    const best = Math.max(...frs.map((r) => r.score));
+    const i = frs.findIndex((r) => r.score === best);
+    expect(pick.fantasy_ranking).toBeCloseTo(best, 10);
+    expect(pick.dropped).toBe(frs[i]!.dropped);
+    expect(pick.fantasy_value).toBeCloseTo(fantasyValueOf(zs[i]!), 10);
+    expect(pick.player.name).toBe(pool[i]!.name);
     expect(pick.pool_size).toBe(5);
     expect(pick.shooting_missing).toEqual([]);
+  });
+
+  test("with all nine scored, rankingOf equals the engine's fantasyRankingOf", () => {
+    for (const z of zs) {
+      const a = rankingOf(z, Object.keys(map.ids) as never), e = fantasyRankingOf(z);
+      expect(a.score).toBeCloseTo(e.score, 12);
+      expect(a.dropped).toBe(e.dropped);
+    }
+  });
+
+  test("picks by Fantasy Ranking, not Fantasy Value: a one-category specialist loses to an all-rounder", () => {
+    // A big with three huge categories (z of 3 to 5, squashed under FR) vs a balanced player, in a league of 27.
+    const big = player("Blocker", 70, { pts: 12, reb: 16, ast: 1.5, stl: 0.8, blk: 9, tpm: 0.3, to: 1.2, fgm: 5.5, fga: 8.5, ftm: 2.2, fta: 3 });
+    const even = player("All-rounder", 70, { pts: 19, reb: 6.5, ast: 4.5, stl: 1.3, blk: 0.8, tpm: 2.2, to: 1.8, fgm: 7, fga: 14.5, ftm: 3, fta: 3.6 });
+    const filler = Array.from({ length: 20 }, (_, k) =>
+      player(`Filler ${k}`, 65, { ...line, pts: 12 + (k % 5), reb: 4 + (k % 4), ast: 2 + (k % 3), blk: 0.4 + 0.1 * (k % 3), stl: 0.7 + 0.1 * (k % 4), tpm: 1 + 0.3 * (k % 3), to: 1.3, fgm: 4.5 + 0.2 * (k % 4), fga: 10, ftm: 1.8, fta: 2.3 + 0.1 * (k % 3) }));
+    const lg = [...pool, ...filler, big, even];
+    const m = mapCategories(NINE);
+    const ss = lg.map((p, i) => ({ player_id: i, name: p.name, gp: 1, mpg: 1, averages: seasonTotals(p.stats, m).totals }));
+    const bb = buildBaseline(ss, ss.length);
+    const z = (k: number) => categoryZ(ss[k]!.averages, bb);
+    const [bi, ei] = [lg.length - 2, lg.length - 1];
+    // The setup must really split the two methods.
+    expect(fantasyValueOf(z(bi))).toBeGreaterThan(fantasyValueOf(z(ei)));
+    expect(fantasyRankingOf(z(ei)).score).toBeGreaterThan(fantasyRankingOf(z(bi)).score);
+    expect(pickSeasonMvp([big, even], lg, NINE)!.player.name).toBe("All-rounder");
   });
 
   test("season totals equal the engine's totalsOf (per-game line x games)", () => {
@@ -91,6 +123,8 @@ describe("pickSeasonMvp (WEB-23: cumulative Fantasy Value)", () => {
     const map = mapCategories(eight);
     expect(seasonTotals(pool[0]!.stats, map).totals.turnovers).toBe(0);
     expect(pick.not_counted).toEqual([]);
+    // An unscored category is never the one Minus 1 drops.
+    expect(pick.dropped).not.toBe("TO");
   });
 
   test("no named roster player: no MVP", () => {
