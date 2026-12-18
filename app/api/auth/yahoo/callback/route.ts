@@ -4,12 +4,21 @@ import { exchangeCode } from "@/lib/yahoo/client";
 import { setSession } from "@/lib/session";
 import { OAUTH_NONCE_COOKIE, OAUTH_NONCE_PATH, safeNext } from "@/lib/yahoo/oauth";
 import { PLUGIN_STATE_PREFIX, parsePluginState, pluginCodePage } from "@/lib/yahoo/plugin-auth";
+import { finishFromYahoo, MCP_STATE_PREFIX } from "@/lib/mcp/oauth";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const code = url.searchParams.get("code");
   const stateRaw = url.searchParams.get("state") ?? "";
   const error = url.searchParams.get("error");
+
+  // WEB-28: hosted connector sign-in (ChatGPT, claude.ai): back to the AI app with a sealed code; no site session is created.
+  if (stateRaw.startsWith(MCP_STATE_PREFIX)) {
+    const jar = await cookies();
+    const expected = jar.get(OAUTH_NONCE_COOKIE)?.value;
+    jar.set(OAUTH_NONCE_COOKIE, "", { path: OAUTH_NONCE_PATH, maxAge: 0 });
+    return finishFromYahoo(req, stateRaw, error ? null : code, expected);
+  }
 
   // Plugin sign-in: show the code to paste into Claude; no site session is created.
   if (stateRaw.startsWith(PLUGIN_STATE_PREFIX)) {

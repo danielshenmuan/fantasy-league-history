@@ -34,6 +34,13 @@ mkdir -p "$DEST"
 cp "$SRC"/*.ts "$DEST"/
 rm -f "$DEST/cli.ts" "$DEST/rank-cli.ts" # command-line entry points with file and network I/O (plugin CLI, nba_api nightly ranking); the site loads the data itself
 
+# WEB-28: the Yahoo read tools for the hosted connector (/api/mcp). Only the parts that read Yahoo through a Getter: the plugin's
+# local sign-in, status-alert file, 127.0.0.1 hand-off and stdio server stay in the plugin.
+mkdir -p "$DEST/yahoo/vendor"
+cp "$SRC"/yahoo/*.ts "$DEST"/yahoo/
+rm -f "$DEST"/yahoo/{tools,server,main,session,loopback,broker}.ts
+cp "$SRC"/yahoo/vendor/*.ts "$DEST"/yahoo/vendor/
+
 VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)".*/\1/p' "$DEST/fantasyValue.ts")"
 cat > "$DEST/ENGINE.md" <<EOF
 # Vendored analyst engine: do not edit
