@@ -24,6 +24,7 @@ import {
 } from "./matchup";
 import { CATEGORIES, type Band, type Category, type PlayerSeason } from "./types";
 import { parsePositions, parseSlots, type Slots } from "./lineup";
+import { espnReturnLine, withEspnReturnDates } from "./espn-return";
 import { addDays, availabilityFromHost, DEFAULT_RAMP, gamesWithAvailability, nextMonday, OUT_A_MONTH_DAYS, outForSeason, outNoDate, shortDate } from "./availability";
 import { buildLineupCard } from "./card-lineup";
 import { buildRotoStandingsCard } from "./card-standings";
@@ -38,7 +39,7 @@ import { buildOutlookCard } from "./card-outlook";
 import { normalizeMoves } from "./refs";
 import { ilEligible, ilFullNote, placeReceived } from "./ilroom";
 import { runOutlook, type OutlookInput, type OutlookOutput, type WeekWin } from "./outlook";
-import { countedGames, countedLeft, resolveSide, type SideResult } from "./sideutil";
+import { countedGames, countedLeft, outQuestion, resolveSide, type OutQuestion, type SideResult } from "./sideutil";
 import { ATTEMPTS_ESTIMATE_NOTE, FRESH_WEEK_NOTE, bankedShooting, liveScoreOf, liveScoreRead, type LiveScore } from "./banked";
 import { classifyCategories, DEFAULT_TEST_ADDS, type CategoryStatus } from "./catstatus";
 import { buildPool, poolFreeAgents, streamingSpot, STREAM_SPOT, parseTargets, resolveAvailability, scaleEntry, DOUBTFUL_SHARE, POOL_CAP, type CandidateList, type PoolCandidate, type PoolInfo, type ResolvedAvailability, type UserAvailability } from "./pool";
@@ -59,6 +60,12 @@ export interface PlayerRef {
    * OUT without it, trades and the outlook are scored both ways: back next week and out a month (issue #52).
    */
   return_date?: string;
+  /**
+   * Issue #164, matchups: the user's answer for a player tagged OUT who is not in an IL slot. true: he plays every game of the
+   * period; false: he is out for the whole period. Absent: not asked yet; the matchup returns `out_question` and counts him with
+   * the host's tag (his return date, else out this week).
+   */
+  plays?: boolean;
   /** Trades (issue #50): the host's overall rank for him and his percent rostered (0-100), read with the rosters. Only the veto-risk note uses them. */
   rank?: number;
   pct_rostered?: number;
@@ -203,6 +210,11 @@ export interface WaiverInput extends MoveCommon {
    * matchup's number, when the user asks about this matchup only.
    */
   rank_by?: "horizon" | "this_matchup";
+  /**
+   * Issue #173: measure every candidate on a shorter run first, and only the best this many in full (head-to-head). Faster with
+   * a deep pool; the others are listed as not ranked. Default: every candidate in full.
+   */
+  screen_to?: number;
 }
 export interface TradeInput extends MoveCommon {
   /** Roto: the other team in the trade, by its name in league.standings. */
@@ -504,6 +516,8 @@ export interface MatchupOutput {
   recommended_lineup?: { players: { name: string; slot?: string }[]; week_win_pct: number; /** Each-category leagues: expected categories won with it. */ expected_categories_won?: number };
   /** True when a scenario (the user's assumption) or an injury status changed anyone's games. */
   availability_applied: boolean;
+  /** Issue #164: non-IL players tagged OUT on either roster, and the one question to ask the user about them. */
+  out_players?: OutQuestion;
   /** Day-by-day lineups for the days left (when `matchup.daily` was given). */
   daily?: import("./daily").DailyOutput;
   /** Exact win and tie chance (0 to 1), for programs: the whole-percent fields above are rounded. */
@@ -590,6 +604,8 @@ export interface NameResult {
 }
 
 export interface AnalyzeOutput extends TeamAssessment {
+  /** Issue #118: players given ESPN's published return date (Yahoo gives none). Say "ESPN return date" with each. */
+  espn_return_dates?: import("./espn-return").EspnReturn[];
   /** `source` "bundled": the download failed and the copy bundled with the plugin was used (issue #75). */
   snapshot: { generated_at: string; reference_season: string; source?: "bundled" };
   /** Issue #75: the data is more than two days older than `as_of` (or today) during the season. Every card says so. */
@@ -642,15 +658,21 @@ export function analyzeLeague(inputIn: AnalyzeInput, snapshotIn: Snapshot): Anal
   // ANA-11: a request with `draft` is draft help (no roster needed); its output is DraftHelpOutput.
   if ((inputIn as { draft?: unknown }).draft) return draftHelp(inputIn as unknown as DraftInput, snapshotIn) as never;
   // Issue #79: give / get / add / drop as a name or {name}, everywhere.
-  const input = leagueEnd(normalizeMoves(inputIn));
-  check(input);
+  const normalized = leagueEnd(normalizeMoves(inputIn));
+  check(normalized);
+  // Issue #118: out with no date -> ESPN's published return date when ESPN has one (Yahoo gives none). Said on every output.
+  const espn = withEspnReturnDates(normalized, snapshotIn, asOfOf(normalized, snapshotIn));
+  const input = espn.input;
+  const espnLine = espnReturnLine(espn.used, snapshotIn);
   if (input.league.format === "roto") {
     const r = analyzeRoto(input, snapshotIn);
+    if (espnLine) r.assumptions.unshift(espnLine);
     const over = overfull(input);
     if (over) r.warnings.unshift(`WARNING: ${overLine(over)}`);
     r.team_card = buildTeamCheckCard(r, input.team_name);
     if (over) r.team_card.notes = r.team_card.notes.map((n) => n.replace(/^WARNING: /, ""));
     r.standings_card = buildRotoStandingsCard(r);
+    if (espnLine) r.team_card.notes.push(espnLine);
     if (input.as_of) markStale(r, snapshotIn, input.as_of);
     return r;
   }
@@ -668,6 +690,20 @@ export function analyzeLeague(inputIn: AnalyzeInput, snapshotIn: Snapshot): Anal
       : `The matchup period ${po.over.ended.start} to ${po.over.ended.end} is over, so ${po.over.showing!.start} to ${po.over.showing!.end} is shown, against typical opponents: the opponent read was the ended period's. Read the new opponent from the league page to compare with them.`);
   }
   if (input.outlook) out.outlook = outlookFor(input, snapshot);
+  if (espnLine) {
+    out.assumptions.unshift(espnLine);
+    out.espn_return_dates = espn.used;
+    if (out.matchup) {
+      out.matchup.assumptions.unshift(espnLine);
+      const dates = new Map(espn.used.map((u) => [u.name.toLowerCase(), u.return_date]));
+      for (const r of [...out.matchup.rosters.you, ...(out.matchup.rosters.opponent ?? [])]) {
+        const d = dates.get(r.name.toLowerCase());
+        if (d && !r.note) r.note = `OUT: ESPN return date ${shortDate(d)}`;
+      }
+      out.matchup.card.notes = [...(out.matchup.card.notes ?? []), espnLine];
+      if (out.matchup.lineup_card) out.matchup.lineup_card.notes = [...out.matchup.lineup_card.notes, espnLine];
+    }
+  }
   if (fmt.note) out.warnings.unshift(`WARNING: ${fmt.note}`);
   // Issue #82: more active players than roster spots: one line first on the team check and the matchup cards.
   const over = overfull(input);
@@ -720,6 +756,7 @@ export function analyzeLeague(inputIn: AnalyzeInput, snapshotIn: Snapshot): Anal
     out.team_card.rows = out.team_card.rows.filter((r) => kept.has(r.name));
     out.team_card.notes.push(teamPuntLine(out.punt_view));
   }
+  if (espnLine) out.team_card.notes.push(espnLine);
   if (overText) out.team_card.notes = out.team_card.notes.map((n) => (n === `WARNING: ${overText}` ? overText : n));
   // Issue #75: old data, on the output and every card. Without `as_of` the CLI checks against today.
   if (input.as_of) markStale(out, snapshotIn, input.as_of);
@@ -1077,6 +1114,13 @@ function runMatchup(
   const { teams, roster_spots } = input.league;
   const { slots, slotList } = lineupSetting(input, m.lineup_slots, "matchup.lineup_slots");
   const lineupSlots: Slots = slotList ?? slots;
+  // Issue #158: with named slots, a player sent with no positions could only fill UTIL, which turned a 48-game opponent into a 14-game one with no warning. Stop and name them.
+  if (slotList) {
+    const none = (list: PlayerRef[] | undefined) => (list ?? []).filter((r) => r.status !== "IL" && !parsePositions(r.positions)).map((r) => r.name);
+    const you = none(input.roster), them = none(m.opponent);
+    if (you.length || them.length)
+      throw new Error(`positions_missing: the league has named lineup slots, so every active player needs his positions, and none were sent for ${[...(you.length ? [`your roster: ${you.join(", ")}`] : []), ...(them.length ? [`the opponent: ${them.join(", ")}`] : [])].join("; ")}. Without them a player can only fill a UTIL slot and the result is wrong. Read them from the league host (the Yahoo connector sends them) and run again; no result is shown.`);
+  }
   const assumptions: string[] = [];
   // The matchup period (issue #43): an ordinary week, or two NBA weeks merged by the host.
   const mp = matchupPeriod(input, snapshot, m.week_start ?? mondayOf(snapshot.generated_at));
@@ -1203,6 +1247,7 @@ function runMatchup(
         : `The week is under way: stats already banked are kept, and the remaining ${Math.round(sf.remaining_share! * 100)}% of each team's games are simulated from per-game averages plus luck. Every player is assumed to have that same share of his week left, which is rough when a team's games are lopsided.`,
     );
   if (liveScore === "estimated") assumptions.push(`LIVE SCORE ESTIMATED: ${ATTEMPTS_ESTIMATE_NOTE}`);
+  const outQ = outQuestion(me.res, opp?.res);
   const availabilityApplied = [...me.res.rows, ...(opp?.res.rows ?? [])].some((x) => x.lost > 0 || x.av);
   if (availabilityApplied)
     assumptions.push("Some players' games were changed by an injury status read from the league page or by a scenario you gave. Scenarios and a return day are your assumptions, not measured facts; a ramp-up after a return (default 80% output for 3 games) is also an assumption.");
@@ -1280,6 +1325,7 @@ function runMatchup(
     lineup_source: m.lineup && m.lineup.length > 0 ? "user" : "recommended",
     ...(recommended ? { recommended_lineup: recommended } : {}),
     availability_applied: availabilityApplied,
+    ...(outQ ? { out_players: outQ } : {}),
     ...(daily ? { daily } : {}),
     week_win_prob: r.weekWin,
     week_tie_prob: 0,
@@ -1298,7 +1344,7 @@ function runMatchup(
   const card = buildMatchupCard(out, {
     snapshot, periodEnd: mp.period.end, asOf: ctx.asOf, me: me.res, ...(opp ? { opp: opp.res } : {}), gamesFor,
     points: false, categoryOrder: [...CATEGORIES], ...(m.week_label ? { weekLabel: m.week_label } : {}), ...(m.opponent_name ? { opponentName: m.opponent_name } : {}),
-    ...(gtdLines.length || soFarCard.length ? { notes: [...soFarCard, ...gtdLines] } : {}),
+    ...(gtdLines.length || soFarCard.length || outQ ? { notes: [...(outQ?.question ? [outQ.question] : []), ...(outQ?.lines ?? []), ...soFarCard, ...gtdLines] } : {}),
   });
   const lineup_card = daily
     ? buildLineupCard(daily, { ...(input.team_name ? { teamName: input.team_name } : {}), ...(m.week_label ? { weekLabel: m.week_label } : {}), asOf: ctx.asOf, slots: lineupSlots, scheduleIncomplete: tbd > 0 })
@@ -1810,7 +1856,8 @@ export function waiverWith(input: AnalyzeInput, snapshot: Snapshot, st: MoveSetu
     if (gone.size) roster = roster.filter((p) => !gone.has(p.id));
     extra.unshift(`WARNING: ${forced.line} Cheapest drop: ${forced.dropped.join(", ") || "none found"}. Every move below is scored on the roster after that drop.`);
   }
-  const { baseline: base, moves, unranked } = rankWaiverMoves(roster, cands, env, { top: w.top ?? 8 });
+  const screen = w.screen_to !== undefined && Number.isInteger(w.screen_to) && w.screen_to > 0 ? { keep: w.screen_to, weeks: SCREEN_WEEKS } : undefined;
+  const { baseline: base, moves, unranked, kept } = rankWaiverMoves(roster, cands, env, { top: w.top ?? 8, ...(screen ? { screen } : {}) });
   const winPct = (x: number) => Math.round(x * 100);
   const puntOf = (after: Score) => (punted && after.puntWeekWin !== undefined && base.puntWeekWin !== undefined
     ? { week_win_pct: winPct(after.puntWeekWin), delta_points: pct1(after.puntWeekWin - base.puntWeekWin) } : undefined);
@@ -1827,7 +1874,8 @@ export function waiverWith(input: AnalyzeInput, snapshot: Snapshot, st: MoveSetu
     if (w.adds_left === 0) bestUse = { adds_left: 0, moves: [], week_win_pct: winPct(base.weekWin), delta_points: 0, ...(base.each ? { expected_categories: r2(base.each.score), delta_categories: 0 } : {}), note: "You have no adds left this week. The ranked moves below can wait for next week." };
     else {
       // Greedy, measured: apply the best move, re-rank the rest against the changed roster, repeat. The combined roster is re-simulated at the end.
-      let cur = roster, left = cands.slice(), spots = plan.openSpots;
+      // With a screen, the group is chosen among the best screened candidates.
+      let cur = roster, left = (screen ? kept.slice(0, GROUP_FROM) : kept).slice(), spots = plan.openSpots;
       const picked: { add: Entry; drop: Entry | null; cost?: DropCost }[] = [];
       // Issue #105: the streaming plan's season check (#58): a drop whose cost over the rest of the season (after the horizon) is
       // more than the move gains over the horizon is not used; that player is then kept for the rest of the group.
@@ -2028,6 +2076,10 @@ export function inheritRefs(list: PlayerRef[], roster: PlayerRef[], snapshot: Sn
 
 /** Issue #82: drop candidates listed when the roster is over. */
 const FORCED_OPTIONS = 5;
+/** Issue #173: simulated weeks per move in the waiver's screening pass (the full quick pass uses up to 3000). */
+const SCREEN_WEEKS = 600;
+/** Issue #173: with a screen, the group of adds is chosen among the best this many screened candidates (each step re-ranks them). */
+const GROUP_FROM = 12;
 /** Issue #72: the warning when `roster_spots` may count the IL slots (it is the non-IL count). */
 export const PHANTOM_SPOTS = "WARNING: Roster spots may include IL slots: open spots may be wrong.";
 /** Issue #72: the waiver assumptions with a real open spot valued at the top-5 free-agent average. */

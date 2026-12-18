@@ -63,6 +63,13 @@ export default function PrivacyPage() {
             storage. It is gone when you close or reload the tab.
           </p>
           <p>
+            <strong>AI chat connector</strong> — If you add this site as a connector in an AI
+            chat (ChatGPT or Claude), your Yahoo token is encrypted inside the token that chat
+            holds. This site opens it only to answer the request you made, then forgets it.
+            Nothing is written to a database or logged. The answers go to your AI chat, and that
+            service&apos;s own privacy policy applies to them.
+          </p>
+          <p>
             <strong>No account is created.</strong> We do not store your name, email
             address, or any personally identifiable information.
           </p>

@@ -68,6 +68,22 @@ The Fantasy Analyst plugin reads Yahoo with each user's own token, but never hol
    through (`invalid_grant` becomes 401). Nothing is stored, no bodies or tokens are logged, responses are
    `no-store`, and each server instance allows 20 token / 60 refresh calls per IP per minute.
 
+### Hosted connector for AI chats (WEB-28, analyst #144; plan approved by Daniel 2026-12-18)
+
+`/api/mcp` serves the analyst engine's Yahoo read tools (`lib/engine/yahoo`, synced by `scripts/sync-engine.sh`) to ChatGPT and
+claude.ai on the web over MCP (streamable HTTP, stateless). Setup page: `/connect`.
+
+- Sign-in is OAuth 2.1 with PKCE and dynamic registration, this site as the authorization server
+  (`/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource[/api/mcp]`, `/api/mcp/oauth/{register,authorize,token}`).
+  `authorize` sends the user to Yahoo with `state=mcp.<sealed flow>` on the same production callback, checked against the same
+  10-minute nonce cookie; the callback swaps Yahoo's code and returns to the AI app with our code.
+- **Nothing is stored.** Client ids, the flow, our code and both tokens are sealed values (`lib/mcp/seal.ts`, AES-256-GCM, key
+  derived from `SESSION_SECRET` with its own HKDF label; the kind is authenticated, so one kind never opens as another). The access
+  token carries the user's Yahoo access token and ends a minute before it; the refresh token carries Yahoo's refresh token (180 days).
+  Rotating `SESSION_SECRET` disconnects every AI chat (they reconnect with one sign-in).
+- A code can be replayed within its 5 minutes only with the app's PKCE verifier. Status alerts are not offered (they keep state).
+- Same rules as the plugin: analysis runs in code, every answer carries the attribution, Yahoo data only goes to the user's own chat.
+
 ## Nightly player data (not Yahoo)
 
 The Team Health Check scores rosters with the analyst engine (pinned copy in `lib/engine`, see
