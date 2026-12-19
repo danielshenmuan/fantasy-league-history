@@ -46,10 +46,15 @@ export default async function ConnectPage() {
 
         <Section title="ChatGPT">
           <ol className="list-decimal list-inside space-y-1">
-            <li>Open Settings, then Apps (or Connectors), then Advanced settings, and turn on Developer mode.</li>
-            <li>Create a new connector, paste the connector URL above, and pick OAuth for sign-in.</li>
-            <li>Sign in to Yahoo and approve read-only Fantasy Sports access.</li>
+            <li>Go to chatgpt.com/plugins, choose the plus button, then Add custom MCP server.</li>
+            <li>Give it a name, paste the connector URL above under Connection, and pick OAuth for sign-in.</li>
+            <li>Read the warning, choose I understand and want to continue, then Create as a plugin.</li>
+            <li>Install the new plugin, then sign in to Yahoo and approve read-only Fantasy Sports access.</li>
           </ol>
+          <p>
+            On a work or school workspace, an admin may have to allow custom MCP servers first. If you don&apos;t see Add custom MCP
+            server, your plan or workspace may not offer it yet.
+          </p>
         </Section>
 
         <Section title="Claude Code (plugin)">
