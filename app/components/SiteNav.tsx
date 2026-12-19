@@ -10,10 +10,11 @@ export default function SiteNav() {
           <Image src="/logo.png" alt="" width={22} height={22} className="rounded-md" />
           <span className="callout hidden whitespace-nowrap font-semibold sm:inline">Fantasy Survivors</span>
         </Link>
-        <div className="callout flex items-center gap-5 whitespace-nowrap sm:gap-6">
+        <div className="callout flex items-center gap-4 whitespace-nowrap sm:gap-6">
           <Link href="/" className="text-ink-80 no-underline hover:text-primary">League History</Link>
           <Link href="/health-check" className="text-ink-80 no-underline hover:text-primary">Team Health</Link>
           <Link href="/waiver" className="text-ink-80 no-underline hover:text-primary">Waivers</Link>
+          <Link href="/connect" className="text-ink-80 no-underline hover:text-primary">AI chat</Link>
         </div>
       </nav>
     </header>

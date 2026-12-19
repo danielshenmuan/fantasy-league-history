@@ -52,6 +52,17 @@ export default async function ConnectPage() {
           </ol>
         </Section>
 
+        <Section title="Claude Code (plugin)">
+          <p>Already use Claude Code? Install the plugin instead of the connector:</p>
+          <p>
+            <code className="break-all rounded bg-gray-100 px-2 py-1">/plugin marketplace add danielshenmuan/fantasy-basketball-analyst</code>
+          </p>
+          <p>
+            <code className="break-all rounded bg-gray-100 px-2 py-1">/plugin install fantasy-basketball-analyst</code>
+          </p>
+          <p>Then ask &ldquo;set up my league&rdquo; and follow the Yahoo link. The plugin needs Node installed on your computer.</p>
+        </Section>
+
         <Section title="Then ask">
           <ul className="list-disc list-inside space-y-1">
             <li>&ldquo;How is my matchup looking this week?&rdquo;</li>
