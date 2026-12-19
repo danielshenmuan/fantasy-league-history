@@ -68,7 +68,7 @@ export default function Home() {
 
       {/* Parchment tile: surface change divides sections, not borders */}
       <section className="bg-parchment">
-        <div className="mx-auto grid max-w-3xl gap-4 px-6 py-16 sm:grid-cols-2">
+        <div className="mx-auto grid max-w-5xl gap-4 px-6 py-16 sm:grid-cols-2 lg:grid-cols-3">
           <Link href="/league/428.l.12345" className="rounded-[20px] bg-canvas p-8 text-ink no-underline transition-transform active:scale-[0.99]">
             <p className="caption text-ink-48">See it first</p>
             <h2 className="title-2 mt-2">Demo league</h2>
@@ -80,6 +80,12 @@ export default function Home() {
             <h2 className="title-2 mt-2">Team Health Check</h2>
             <p className="mt-3 text-ink-48">See which categories your roster wins, and where it&apos;s thin.</p>
             <p className="mt-6 text-primary">See a sample &rsaquo;</p>
+          </Link>
+          <Link href="/connect" className="rounded-[20px] bg-canvas p-8 text-ink no-underline transition-transform active:scale-[0.99]">
+            <p className="caption text-ink-48">In your AI chat</p>
+            <h2 className="title-2 mt-2">Ask about your team</h2>
+            <p className="mt-3 text-ink-48">Matchup, pickups and trades for your Yahoo league, in Claude or ChatGPT.</p>
+            <p className="mt-6 text-primary">Connect it &rsaquo;</p>
           </Link>
         </div>
       </section>
