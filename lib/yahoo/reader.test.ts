@@ -8,6 +8,7 @@ import {
   normaliseStatus,
   parseDraftResults,
   parseGameWeeks,
+  parseHistoryLeagues,
   parseLeaguePlayers,
   parseMyLeagues,
   parseMyTeams,
@@ -68,6 +69,16 @@ describe("parsers", () => {
       ["466.l.1002", "Test League Two", 10, "head"],
     ]);
     expect(leagueKeyOf("466.l.1001.t.3")).toBe("466.l.1001");
+  });
+
+  test("WEB-32: every season's leagues, one per league history, newest first", () => {
+    const leagues = parseHistoryLeagues(fx("my-leagues-all-seasons.xml"));
+    // 428.l.300 and 454.l.500 were renewed into 466.l.1001, whose history page covers them; the office league never was.
+    expect(leagues.map((l) => [l.league_key, l.name, l.season])).toEqual([
+      ["466.l.1001", "Test League One", 2026],
+      ["466.l.1002", "Test League Two", 2026],
+      ["428.l.301", "Old Office League", 2023],
+    ]);
   });
 
   test("settings: roster spots exclude IL slots", () => {

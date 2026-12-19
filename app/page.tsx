@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import LeagueForm from "@/app/components/LeagueForm";
+import YahooLeaguePicker from "@/app/components/YahooLeaguePicker";
 import YahooNotice from "@/app/components/YahooNotice";
 import { YAHOO_SIGNIN_ENABLED } from "@/lib/flags";
 
@@ -53,13 +54,19 @@ export default function Home() {
         <h1 className="title-hero mt-8 text-ink">Fantasy League History</h1>
         <p className="mx-auto mt-4 max-w-md text-[1.3125rem] leading-snug text-ink-48">
           Your Yahoo Fantasy Basketball league&apos;s full history, visualized.
-          {YAHOO_SIGNIN_ENABLED && " Paste your league URL and we do the rest."}
+          {YAHOO_SIGNIN_ENABLED && " Sign in with Yahoo, pick your league, and we do the rest."}
         </p>
         <div className="mt-10">
           {YAHOO_SIGNIN_ENABLED ? (
-            <Suspense>
-              <LeagueForm />
-            </Suspense>
+            <div className="space-y-8">
+              <YahooLeaguePicker />
+              <div>
+                <p className="callout mb-3 text-ink-48">Or paste your league URL</p>
+                <Suspense>
+                  <LeagueForm />
+                </Suspense>
+              </div>
+            </div>
           ) : (
             <YahooNotice />
           )}

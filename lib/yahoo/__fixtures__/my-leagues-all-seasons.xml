@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fantasy_content xmlns="http://fantasysports.yahooapis.com/fantasy/v2/base.rng">
+ <users count="1"><user><guid>TESTGUID</guid><games count="3">
+  <game><game_key>428</game_key>
+   <leagues count="2">
+    <league><league_key>428.l.300</league_key><league_id>300</league_id><name>Test League One (old name)</name><num_teams>12</num_teams><scoring_type>head</scoring_type><season>2023</season><renew></renew><renewed>454_500</renewed></league>
+    <league><league_key>428.l.301</league_key><league_id>301</league_id><name>Old Office League</name><num_teams>8</num_teams><scoring_type>head</scoring_type><season>2023</season><renew></renew><renewed></renewed></league>
+   </leagues>
+  </game>
+  <game><game_key>454</game_key>
+   <leagues count="1">
+    <league><league_key>454.l.500</league_key><league_id>500</league_id><name>Test League One</name><num_teams>14</num_teams><scoring_type>head</scoring_type><season>2025</season><renew>428_300</renew><renewed>466_1001</renewed></league>
+   </leagues>
+  </game>
+  <game><game_key>466</game_key>
+   <leagues count="2">
+    <league><league_key>466.l.1001</league_key><league_id>1001</league_id><name>Test League One</name><num_teams>14</num_teams><scoring_type>head</scoring_type><season>2026</season><renew>454_500</renew><renewed></renewed></league>
+    <league><league_key>466.l.1002</league_key><league_id>1002</league_id><name>Test League Two</name><num_teams>10</num_teams><scoring_type>head</scoring_type><season>2026</season><renew></renew><renewed></renewed></league>
+   </leagues>
+  </game>
+ </games></user></users>
+</fantasy_content>
