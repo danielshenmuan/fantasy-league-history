@@ -26,7 +26,7 @@ export function HealthCheckForm({ initial, sampleRoster }: { initial: HealthRepo
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function check(body: { teams: number; rosterSpots: number; players: { name: string; il?: boolean }[] }) {
+  async function check(body: { teams: number; rosterSpots: number; players: { name: string; il?: boolean }[]; format?: string; categories?: string[] }) {
     setBusy(true);
     setError("");
     setNames([]);
@@ -68,13 +68,26 @@ export function HealthCheckForm({ initial, sampleRoster }: { initial: HealthRepo
         setBusy(false);
         return;
       }
-      const t = (await res.json()) as { teams: number | null; roster_spots: number; players: { name: string; il: boolean }[] };
+      const t = (await res.json()) as {
+        teams: number | null;
+        roster_spots: number;
+        format?: string;
+        categories?: string[];
+        players: { name: string; il: boolean }[];
+      };
       const players = t.players.map((p) => ({ name: p.name, ...(p.il ? { il: true } : {}) }));
       const leagueTeams = t.teams ?? Number(teams);
       setRoster(players.map((p) => (p.il ? `${p.name} IL` : p.name)).join("\n"));
       setTeams(String(leagueTeams));
       setRosterSpots(String(t.roster_spots));
-      await check({ teams: leagueTeams, rosterSpots: t.roster_spots, players });
+      // Issue #33: the league's own scoring, so a league that isn't on the standard nine categories gets its own.
+      await check({
+        teams: leagueTeams,
+        rosterSpots: t.roster_spots,
+        players,
+        ...(t.format ? { format: t.format } : {}),
+        ...(t.categories?.length ? { categories: t.categories } : {}),
+      });
     } catch {
       setError("Something went wrong. Try again.");
       setBusy(false);
