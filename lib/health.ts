@@ -96,6 +96,9 @@ export function runHealthCheck(req: HealthRequest, snapshot: Snapshot, today = n
     }));
   if (names.length) return { ok: false, names };
 
+  // The engine leaves out the simulated-draft categories when it is given the leaguemates' rosters (analyst #210). The Health
+  // Check never sends them, so this only guards against a future change in how it calls the engine.
+  if (!out.categories) return { ok: false, error: "The team check returned no category results." };
   const categories = Object.entries(out.categories)
     .map(([key, c]) => ({ key, ...(LABELS[key] ?? { label: key }), percentile: Math.round(c.percentile), band: c.band as Band }))
     .sort((a, b) => b.percentile - a.percentile);
