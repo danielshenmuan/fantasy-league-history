@@ -7,9 +7,17 @@
 import { YahooClient } from "@/lib/yahoo/client";
 import { READ_TOOLS, retry401, runReadTool, type Getter } from "@/lib/engine/yahoo/read-tools";
 import { AnalysisError } from "@/lib/engine/yahoo/run-common";
+import { PLUGIN_VERSION } from "@/lib/engine/version";
 import { bearer, unauthorized } from "./oauth";
 
-export const SERVER = { name: "fantasy-survivors-yahoo-league-reader", title: "Fantasy Survivors: Yahoo league analysis", version: "0.1.0" };
+/** The version the connector reports: the plugin's version plus the deploy's short commit (semver build metadata),
+ * e.g. 0.6.0+c14f5a2, so anyone can tell which build answered. BUILD_COMMIT is baked in at build time (next.config.ts). */
+export function serverVersion(commit: string | undefined, plugin = PLUGIN_VERSION): string {
+  const short = (commit ?? "").trim().toLowerCase().slice(0, 7);
+  return `${plugin}+${/^[0-9a-f]{7}$/.test(short) ? short : "local"}`;
+}
+
+export const SERVER = { name: "fantasy-survivors-yahoo-league-reader", title: "Fantasy Survivors: Yahoo league analysis", version: serverVersion(process.env.BUILD_COMMIT) };
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const INSTRUCTIONS = [
