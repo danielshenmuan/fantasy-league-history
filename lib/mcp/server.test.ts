@@ -1,6 +1,7 @@
 /** WEB-28: the hosted connector answers MCP with the engine's read tools, only with a valid sign-in. */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { handleMcp, type McpDeps } from "./server";
+import { handleMcp, serverVersion, SERVER, type McpDeps } from "./server";
+import { PLUGIN_VERSION } from "@/lib/engine/version";
 import { seal } from "./seal";
 
 const SITE = "https://site.test";
@@ -56,5 +57,21 @@ describe("WEB-28 /api/mcp", () => {
     expect(unknown.error.code).toBe(-32602);
     const nomethod = (await (await call({ jsonrpc: "2.0", id: 5, method: "resources/list" })).json()) as { error: { code: number } };
     expect(nomethod.error.code).toBe(-32601);
+  });
+});
+
+describe("connector version", () => {
+  test("plugin version plus the deploy's short commit", () => {
+    expect(serverVersion("c14f5a2a1b2c3d4e5f60718293a4b5c6d7e8f901", "0.6.0")).toBe("0.6.0+c14f5a2");
+  });
+  test("no commit or junk: marked local, never echoed", () => {
+    expect(serverVersion(undefined, "0.6.0")).toBe("0.6.0+local");
+    expect(serverVersion("", "0.6.0")).toBe("0.6.0+local");
+    expect(serverVersion("<script>", "0.6.0")).toBe("0.6.0+local");
+  });
+  test("initialize reports it", async () => {
+    expect(SERVER.version.startsWith(`${PLUGIN_VERSION}+`)).toBe(true);
+    const r = await call({ jsonrpc: "2.0", id: 9, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    expect((await r.json()).result.serverInfo.version).toBe(SERVER.version);
   });
 });

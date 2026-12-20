@@ -19,6 +19,7 @@ trap 'rm -rf "$TMP"' EXIT
 if [[ -n "${ENGINE_DIR:-}" ]]; then
   SRC="$(cd "$ENGINE_DIR" && pwd)/engine/src"
   SHA="$(git -C "$ENGINE_DIR" rev-parse HEAD)"
+  PLUGIN_JSON="$(cd "$ENGINE_DIR" && pwd)/.claude-plugin/plugin.json"
   if [[ -n "$(git -C "$ENGINE_DIR" status --porcelain -- engine/src)" ]]; then
     echo "warning: $ENGINE_DIR has uncommitted engine changes; the recorded commit will not match" >&2
   fi
@@ -27,6 +28,7 @@ else
   [[ -n "$SHA" ]] || { echo "could not resolve $REF in $REPO" >&2; exit 1; }
   curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$SHA" | tar -xz -C "$TMP"
   SRC="$(echo "$TMP"/*/engine/src)"
+  PLUGIN_JSON="$(echo "$TMP"/*/.claude-plugin/plugin.json)"
 fi
 
 rm -rf "$DEST"
@@ -42,6 +44,14 @@ rm -f "$DEST"/yahoo/{tools,server,main,session,loopback,broker}.ts
 cp "$SRC"/yahoo/vendor/*.ts "$DEST"/yahoo/vendor/
 
 VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)".*/\1/p' "$DEST/fantasyValue.ts")"
+# The plugin's own version, which the hosted connector reports (with the deploy's commit) so testers can tell builds apart.
+PLUGIN_VERSION="$(sed -n 's/^  "version": "\([0-9A-Za-z.+-]*\)",*$/\1/p' "$PLUGIN_JSON" | head -1)"
+[[ -n "$PLUGIN_VERSION" ]] || { echo "could not read the plugin version from $PLUGIN_JSON" >&2; exit 1; }
+cat > "$DEST/version.ts" <<EOF
+// Written by scripts/sync-engine.sh: do not edit.
+export const PLUGIN_VERSION = "$PLUGIN_VERSION";
+export const ENGINE_COMMIT = "$SHA";
+EOF
 cat > "$DEST/ENGINE.md" <<EOF
 # Vendored analyst engine: do not edit
 
@@ -49,7 +59,8 @@ Copied by \`scripts/sync-engine.sh\` from $REPO, engine/src.
 
 - Commit: $SHA
 - Engine version: $VERSION
+- Plugin version: $PLUGIN_VERSION
 
 Change the engine in the plugin repo, then run the script again.
 EOF
-echo "lib/engine <- $REPO@$SHA (engine $VERSION)"
+echo "lib/engine <- $REPO@$SHA (engine $VERSION, plugin $PLUGIN_VERSION)"
