@@ -184,6 +184,34 @@ function parseLeagueInfo(l: AnyObj): LeagueInfo {
   };
 }
 
+/** "466_1001" (Yahoo's renew/renewed form) -> "466.l.1001". */
+function chainKey(v: unknown): string | null {
+  const m = /^(\d+)_(\d+)$/.exec(str(v).trim());
+  return m ? `${m[1]}.l.${m[2]}` : null;
+}
+
+/**
+ * WEB-32: parse /users;use_login=1/games;game_codes=nba/leagues (every NBA season) into one entry per league: a season
+ * whose next season ("renewed") is also in the list is left out, since the newer league's history page covers it.
+ * Newest season first.
+ */
+export function parseHistoryLeagues(parsed: AnyObj): LeagueInfo[] {
+  const rows: { info: LeagueInfo; renewed: string | null }[] = [];
+  for (const user of arr(content(parsed)?.users?.user))
+    for (const game of arr(user?.games?.game))
+      for (const l of arr(game?.leagues?.league)) rows.push({ info: parseLeagueInfo(l), renewed: chainKey(l?.renewed) });
+  const keys = new Set(rows.map((r) => r.info.league_key));
+  return rows
+    .filter((r) => r.info.league_key && !(r.renewed && keys.has(r.renewed)))
+    .map((r) => r.info)
+    .sort((a, b) => (b.season ?? 0) - (a.season ?? 0) || a.name.localeCompare(b.name));
+}
+
+/** The signed-in user's NBA leagues across every season, one per league history (1 call). */
+export async function readHistoryLeagues(client: YahooClient): Promise<LeagueInfo[]> {
+  return parseHistoryLeagues(await client.get<AnyObj>("/users;use_login=1/games;game_codes=nba/leagues"));
+}
+
 /** The signed-in user's NBA teams this season, with each league's name (2 calls). */
 export async function readMyTeams(client: YahooClient): Promise<MyTeam[]> {
   const [teams, leagues] = await Promise.all([
